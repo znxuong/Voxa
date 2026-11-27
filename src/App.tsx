@@ -5,7 +5,7 @@ import { VoiceStage } from './components/VoiceStage';
 import { SettingsModal } from './components/SettingsModal';
 import { ProfileModal } from './components/ProfileModal';
 import { useVoiceEngine } from './hooks/useVoiceEngine';
-import { Friend, Message, NoiseSuppressionMode } from './types';
+import { Friend, Message } from './types';
 import { APP_CONFIG } from './config/appConfig';
 import { generateInitialAvatar } from './utils/avatar';
 
@@ -70,10 +70,11 @@ export default function App() {
   useEffect(() => {
     if (!voice.inRoom) {
       setMessages([]);
-    } else if (activeNav === 'audio') {
+      setActiveNav((prev) => (prev === 'members' ? 'chat' : prev));
+    } else {
       setActiveNav('chat');
     }
-  }, [voice.inRoom, activeNav]);
+  }, [voice.inRoom]);
 
   const handleSaveProfile = (newProfile: Friend) => {
     setCurrentUser(newProfile);
@@ -89,14 +90,8 @@ export default function App() {
     }
   };
 
-  const cycleNoiseMode = () => {
-    const order: NoiseSuppressionMode[] = ['gtcrn', 'rnnoise', 'webrtc', 'off'];
-    const idx = order.indexOf(voice.noiseMode);
-    voice.setNoiseMode(order[(idx + 1) % order.length]);
-  };
-
   return (
-    <div className="flex h-screen w-screen bg-[#13141A] text-[#F3F4F6] overflow-hidden select-none">
+    <div className="flex h-screen w-screen bg-[#0C0D0F] text-[#ECEEF2] overflow-hidden select-none">
       <LeftSidebar
         currentUser={currentUser}
         inRoom={voice.inRoom}
@@ -117,21 +112,18 @@ export default function App() {
         onRemoteMutePeer={voice.remoteMutePeer}
         isMuted={voice.isMuted}
         isSpeaking={voice.isSpeaking}
-        activeNav={activeNav}
-        onChangeNav={setActiveNav}
         onOpenSettings={() => {
           voice.startMicCheck();
           setIsSettingsOpen(true);
         }}
         onOpenProfileModal={() => setIsProfileModalOpen(true)}
-        onStartMicCheck={voice.startMicCheck}
         realRamUsageMb={realRamUsageMb}
+        showRamBadge={showRamBadge}
       />
 
       <VoiceStage
         inRoom={voice.inRoom}
         isHost={voice.isHost}
-        isConnecting={voice.isConnecting}
         currentUser={currentUser}
         participants={voice.connectedPeers}
         messages={messages}
@@ -159,12 +151,12 @@ export default function App() {
         }}
         onToggleMute={voice.toggleMute}
         onToggleDeafen={voice.toggleDeafen}
-        onCreateRoom={voice.createRoom}
         onLeaveRoom={voice.leaveOrEndRoom}
         roomNotification={voice.roomNotification}
         onClearNotification={voice.clearRoomNotification}
         activeNav={activeNav}
         onChangeNav={setActiveNav}
+        realRamUsageMb={realRamUsageMb}
       />
 
       <ProfileModal
