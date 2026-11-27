@@ -29,6 +29,8 @@ import { resizeImageFile } from '../utils/avatar';
 interface VoiceStageProps {
   inRoom: boolean;
   isHost: boolean;
+  isConnecting: boolean;
+  connectionStatus: string;
   currentUser: Friend;
   participants: Friend[];
   messages: Message[];
@@ -38,6 +40,7 @@ interface VoiceStageProps {
   isSpeaking: boolean;
   audioLevel: number;
   activeRoomCode: string;
+  activeRoomName: string;
   activeNoiseEngine: NoiseSuppressionMode;
   noiseMode: NoiseSuppressionMode;
   onChangeNoiseMode: (mode: NoiseSuppressionMode) => void;
@@ -53,6 +56,7 @@ interface VoiceStageProps {
   onOpenSettings: () => void;
   onToggleMute: () => void;
   onToggleDeafen: () => void;
+  onCancelConnecting: () => void;
   onLeaveRoom: () => void;
   roomNotification: string | null;
   onClearNotification: () => void;
@@ -66,6 +70,8 @@ const VU_SEGMENTS = 28;
 export const VoiceStage: React.FC<VoiceStageProps> = ({
   inRoom,
   isHost,
+  isConnecting,
+  connectionStatus,
   currentUser,
   participants,
   messages,
@@ -75,6 +81,7 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
   isSpeaking,
   audioLevel,
   activeRoomCode,
+  activeRoomName,
   activeNoiseEngine,
   noiseMode,
   onChangeNoiseMode,
@@ -90,6 +97,7 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
   onOpenSettings,
   onToggleMute,
   onToggleDeafen,
+  onCancelConnecting,
   onLeaveRoom,
   roomNotification,
   onClearNotification,
@@ -196,7 +204,7 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
           <div className="min-w-0">
             <h1 className="text-[14px] font-semibold text-[#ECEEF2] truncate">
               {inRoom
-                ? `Thiết lập âm thanh trực tiếp — Phòng #${activeRoomCode}`
+                ? `Thiết lập âm thanh trực tiếp — ${activeRoomName || `Phòng #${activeRoomCode}`}`
                 : 'Không gian Thoại & Tin nhắn P2P'}
             </h1>
             <p className="text-[12px] text-[#8F95A3] mt-0.5 truncate">
@@ -468,14 +476,21 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
 
               <div className="hidden md:flex items-center gap-2 text-[12px] text-[#8F95A3] truncate">
                 <span className="text-white/15">|</span>
-                <span className="font-mono-code font-medium text-[#ECEEF2]">#{activeRoomCode}</span>
+                {activeRoomName && (
+                  <span className="font-medium text-[#ECEEF2] truncate max-w-[180px]">
+                    {activeRoomName}
+                  </span>
+                )}
+                <span className="font-mono-code font-medium text-[#8F95A3]">#{activeRoomCode}</span>
               </div>
             </>
           ) : (
             <div className="flex items-center gap-2 text-[12.5px] truncate">
               <span className="font-medium text-[#ECEEF2]">Studio Âm thanh &amp; P2P</span>
               <span className="text-white/15">/</span>
-              <span className="text-[#8F95A3] truncate">Sẵn sàng kết nối</span>
+              <span className={isConnecting ? 'text-[#FBBF24] truncate' : 'text-[#8F95A3] truncate'}>
+                {isConnecting ? connectionStatus : 'Sẵn sàng kết nối'}
+              </span>
             </div>
           )}
         </div>
@@ -526,6 +541,17 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
               <Headphones className="w-3.5 h-3.5" />
             )}
           </button>
+
+          {!inRoom && isConnecting && (
+            <button
+              type="button"
+              onClick={onCancelConnecting}
+              className="h-7 px-2.5 rounded-[5px] bg-[#E5484D]/15 hover:bg-[#E5484D] border border-[#E5484D]/40 text-[#F87171] hover:text-white text-[12px] font-medium flex items-center gap-1.5 transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Hủy kết nối</span>
+            </button>
+          )}
 
           {inRoom && (
             <button
@@ -762,7 +788,7 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
           <div className="flex-1 overflow-y-auto px-5 py-3">
             <div className="pb-3 mb-2 border-b border-white/[0.05] flex items-center justify-between text-[11.5px] text-[#5A606D]">
               <span className="font-mono-code">
-                ROOM #{activeRoomCode} · OPUS 48KHZ P2P
+                {activeRoomName ? `${activeRoomName.toUpperCase()} · ` : ''}ROOM #{activeRoomCode} · OPUS 48KHZ P2P
               </span>
               <span>Tin nhắn chỉ tồn tại trong phiên thoại</span>
             </div>

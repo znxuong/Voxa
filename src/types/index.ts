@@ -44,6 +44,7 @@ export interface TurnServerConfig {
 
 export interface RecentRoom {
   code: string;
+  name?: string;
   lastJoinedAt: number;
   wasHost: boolean;
 }

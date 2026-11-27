@@ -93,6 +93,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
   const [isHost, setIsHost] = useState(false);
   const [myPeerId, setMyPeerId] = useState('');
   const [activeRoomCode, setActiveRoomCode] = useState('');
+  const [activeRoomName, setActiveRoomName] = useState('');
   const [connectedPeers, setConnectedPeers] = useState<Friend[]>([]);
   const [isConnected, setIsConnected] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
@@ -196,6 +197,8 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
   const currentUserRef = useRef(currentUser);
   const isHostRef = useRef(isHost);
   const activeRoomCodeRef = useRef(activeRoomCode);
+  const activeRoomNameRef = useRef(activeRoomName);
+  const connectionAttemptSeqRef = useRef(0);
   const selectedOutputIdRef = useRef(selectedOutputId);
   const peerVolumesRef = useRef(peerVolumes);
   const peerLocalMutesRef = useRef(peerLocalMutes);
@@ -230,6 +233,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
   useEffect(() => { currentUserRef.current = currentUser; }, [currentUser]);
   useEffect(() => { isHostRef.current = isHost; }, [isHost]);
   useEffect(() => { activeRoomCodeRef.current = activeRoomCode; }, [activeRoomCode]);
+  useEffect(() => { activeRoomNameRef.current = activeRoomName; }, [activeRoomName]);
   useEffect(() => {
     selectedOutputIdRef.current = selectedOutputId;
     localStorage.setItem(STORAGE_KEYS.outputDevice, selectedOutputId);
@@ -254,14 +258,63 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
     localStorage.setItem(STORAGE_KEYS.turnConfig, JSON.stringify(next));
   };
 
-  const recordRecentRoom = useCallback((code: string, wasHost: boolean) => {
+  const recordRecentRoom = useCallback((code: string, wasHost: boolean, name?: string) => {
     setRecentRooms((prev) => {
+      const existing = prev.find((r) => r.code === code);
+      const resolvedName =
+        name !== undefined ? name.trim() || undefined : existing?.name;
       const filtered = prev.filter((r) => r.code !== code);
-      const next = [{ code, lastJoinedAt: Date.now(), wasHost }, ...filtered].slice(0, 5);
+      const next: RecentRoom[] = [
+        { code, name: resolvedName, lastJoinedAt: Date.now(), wasHost },
+        ...filtered,
+      ].slice(0, 8);
       localStorage.setItem(STORAGE_KEYS.recentRooms, JSON.stringify(next));
       return next;
     });
   }, []);
+
+  const removeRecentRoom = useCallback((code: string) => {
+    setRecentRooms((prev) => {
+      const next = prev.filter((r) => r.code !== code);
+      localStorage.setItem(STORAGE_KEYS.recentRooms, JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
+  const clearRecentRooms = useCallback(() => {
+    setRecentRooms([]);
+    localStorage.setItem(STORAGE_KEYS.recentRooms, JSON.stringify([]));
+  }, []);
+
+  const renameRecentRoom = useCallback((code: string, newName: string) => {
+    const cleaned = newName.trim() || undefined;
+    setRecentRooms((prev) => {
+      const next = prev.map((r) => (r.code === code ? { ...r, name: cleaned } : r));
+      localStorage.setItem(STORAGE_KEYS.recentRooms, JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
+  const renameActiveRoom = useCallback(
+    (newName: string) => {
+      const cleaned = newName.trim();
+      setActiveRoomName(cleaned);
+      activeRoomNameRef.current = cleaned;
+      if (activeRoomCodeRef.current) {
+        recordRecentRoom(activeRoomCodeRef.current, isHostRef.current, cleaned);
+      }
+      if (isHostRef.current) {
+        dataConnsRef.current.forEach((conn) => {
+          if (conn.open) {
+            try {
+              conn.send({ type: 'room_renamed', roomName: cleaned });
+            } catch {}
+          }
+        });
+      }
+    },
+    [recordRecentRoom]
+  );
 
   const pushSystemMessage = useCallback(
     (content: string) => {
@@ -825,8 +878,13 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
     [handleIncomingStream]
   );
 
-  // Leave or close room
+  // Leave, end room, or cancel pending connection immediately
   const leaveOrEndRoom = useCallback(() => {
+    connectionAttemptSeqRef.current += 1;
+    // Clear refs BEFORE closing sockets so own close handler never triggers spurious hostDisconnected alerts
+    activeRoomCodeRef.current = '';
+    targetHostRef.current = '';
+
     if (isHostRef.current) {
       dataConnsRef.current.forEach((conn) => {
         if (conn.open) {
@@ -878,7 +936,6 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
 
     handshakeReceivedRef.current = false;
     joinStageRef.current = 'idle';
-    targetHostRef.current = '';
     callHostRef.current = null;
     approvedPeersRef.current.clear();
     pendingUsersRef.current.clear();
@@ -887,6 +944,8 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
     setInRoom(false);
     setIsHost(false);
     setActiveRoomCode('');
+    setActiveRoomName('');
+    activeRoomNameRef.current = '';
     setConnectedPeers([]);
     setIsConnected(false);
     setIsConnecting(false);
@@ -971,6 +1030,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
           user?: Friend;
           message?: Message;
           peers?: string[];
+          roomName?: string;
           isMuted?: boolean;
           isDeafened?: boolean;
         };
@@ -1023,6 +1083,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
             try {
               conn.send({
                 type: 'join_accepted',
+                roomName: activeRoomNameRef.current || undefined,
                 user: {
                   ...currentUserRef.current,
                   isHost: true,
@@ -1066,11 +1127,14 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
             if (exists) return prev.map((p) => (p.id === conn.peer ? hostUser : p));
             return [...prev, hostUser];
           });
+          const resolvedRoomName = payload.roomName?.trim() || activeRoomNameRef.current || '';
+          setActiveRoomName(resolvedRoomName);
+          activeRoomNameRef.current = resolvedRoomName;
           setInRoom(true);
           setIsConnected(true);
           setIsConnecting(false);
           setConnectionStatus(t('app.statusConnected', { code: activeRoomCodeRef.current }));
-          recordRecentRoom(activeRoomCodeRef.current, false);
+          recordRecentRoom(activeRoomCodeRef.current, false, resolvedRoomName || undefined);
 
           callHostRef.current?.();
           if (Array.isArray(payload.peers)) {
@@ -1126,6 +1190,16 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
                 : p
             )
           );
+        } else if (payload.type === 'room_renamed') {
+          const nextName = payload.roomName?.trim() || '';
+          setActiveRoomName(nextName);
+          activeRoomNameRef.current = nextName;
+          if (activeRoomCodeRef.current) {
+            recordRecentRoom(activeRoomCodeRef.current, isHostRef.current, nextName);
+          }
+          pushSystemMessage(
+            nextName ? `Phòng đã được đổi tên thành "${nextName}"` : 'Phòng đã xóa tên tùy chỉnh'
+          );
         } else if (payload.type === 'room_closed') {
           leaveOrEndRoom();
           setRoomNotification(t('app.roomClosedHost'));
@@ -1148,7 +1222,11 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
       conn.on('close', () => {
         approvedPeersRef.current.delete(conn.peer);
         cleanupPeer(conn.peer, true);
-        if (!isHostRef.current && conn.peer === `${APP_CONFIG.roomPrefix}${activeRoomCodeRef.current}`) {
+        if (
+          !isHostRef.current &&
+          activeRoomCodeRef.current &&
+          conn.peer === `${APP_CONFIG.roomPrefix}${activeRoomCodeRef.current}`
+        ) {
           leaveOrEndRoom();
           setRoomNotification(t('app.hostDisconnected'));
         }
@@ -1243,17 +1321,30 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
   }, []);
 
   // Create room (Host)
-  const createRoom = async () => {
+  const createRoom = async (customName?: string) => {
     if (isConnecting || inRoom) return '';
+    const attemptSeq = ++connectionAttemptSeqRef.current;
+    const cleanName = customName?.trim() || '';
     setIsConnecting(true);
     setConnectionStatus(t('app.statusCreating'));
     setRoomNotification(null);
+    setActiveRoomName(cleanName);
+    activeRoomNameRef.current = cleanName;
     await initLocalAudio();
+    if (attemptSeq !== connectionAttemptSeqRef.current) return '';
 
     if (peerRef.current) {
       peerRef.current.destroy();
       peerRef.current = null;
     }
+
+    if (joinTimeoutRef.current) clearTimeout(joinTimeoutRef.current);
+    joinTimeoutRef.current = setTimeout(() => {
+      if (attemptSeq === connectionAttemptSeqRef.current && joinStageRef.current === 'idle') {
+        setRoomNotification('Không kết nối được máy chủ tín hiệu. Vui lòng thử lại.');
+        leaveOrEndRoom();
+      }
+    }, 15000);
 
     const code = generateRoomCode();
     const hostPeerId = `${APP_CONFIG.roomPrefix}${code}`;
@@ -1261,14 +1352,17 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
     peerRef.current = peer;
 
     peer.on('open', (id) => {
+      if (attemptSeq !== connectionAttemptSeqRef.current) return;
+      if (joinTimeoutRef.current) { clearTimeout(joinTimeoutRef.current); joinTimeoutRef.current = null; }
       setMyPeerId(id);
       setActiveRoomCode(code);
+      activeRoomCodeRef.current = code;
       setIsHost(true);
       setInRoom(true);
       setIsConnected(true);
       setIsConnecting(false);
       setConnectionStatus(t('app.statusConnected', { code }));
-      recordRecentRoom(code, true);
+      recordRecentRoom(code, true, cleanName);
       startMonitoringLoops();
     });
 
@@ -1279,10 +1373,11 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
     });
 
     peer.on('error', (err) => {
+      if (attemptSeq !== connectionAttemptSeqRef.current) return;
       const errType = (err as { type?: string })?.type;
       if (errType === 'unavailable-id') {
         setIsConnecting(false);
-        createRoom();
+        createRoom(cleanName);
       } else if (errType === 'network' || errType === 'socket-closed' || errType === 'socket-error') {
         if (peerRef.current && !peerRef.current.destroyed) {
           try { peerRef.current.reconnect(); } catch {}
@@ -1298,15 +1393,22 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
   };
 
   // Join existing room (Guest)
-  const joinFriendRoom = async (rawCode: string) => {
+  const joinFriendRoom = async (rawCode: string, knownName?: string) => {
     const cleanCode = rawCode.replace('#', '').trim().toUpperCase();
     if (!cleanCode || isConnecting || inRoom) return false;
 
+    const attemptSeq = ++connectionAttemptSeqRef.current;
+    const cleanKnownName = knownName?.trim() || '';
     setIsConnecting(true);
     setConnectionStatus(t('app.statusConnecting', { code: cleanCode }));
     setRoomNotification(null);
+    setActiveRoomCode(cleanCode);
+    activeRoomCodeRef.current = cleanCode;
+    setActiveRoomName(cleanKnownName);
+    activeRoomNameRef.current = cleanKnownName;
     handshakeReceivedRef.current = false;
     await initLocalAudio();
+    if (attemptSeq !== connectionAttemptSeqRef.current) return false;
 
     if (peerRef.current) {
       peerRef.current.destroy();
@@ -1314,16 +1416,16 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
     }
 
     let retryCount = 0;
-    const MAX_RETRIES = 5;
+    const MAX_RETRIES = 3;
     let approved = false;
 
     if (joinTimeoutRef.current) clearTimeout(joinTimeoutRef.current);
     joinTimeoutRef.current = setTimeout(() => {
-      if (!handshakeReceivedRef.current && !approved) {
+      if (attemptSeq === connectionAttemptSeqRef.current && !handshakeReceivedRef.current && !approved) {
         setRoomNotification(t('app.roomNotFound', { code: cleanCode }));
         leaveOrEndRoom();
       }
-    }, 35000);
+    }, 12000);
 
     const peer = new Peer(generateGuestId(), buildIceConfig());
     peerRef.current = peer;
@@ -1346,7 +1448,14 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
     };
 
     const attemptConnect = () => {
-      if (approved || !peerRef.current || peerRef.current.destroyed) return;
+      if (
+        attemptSeq !== connectionAttemptSeqRef.current ||
+        approved ||
+        !peerRef.current ||
+        peerRef.current.destroyed
+      ) {
+        return;
+      }
       retryCount++;
       setConnectionStatus(
         retryCount === 1
@@ -1361,8 +1470,8 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
     };
 
     peer.on('open', (myId) => {
+      if (attemptSeq !== connectionAttemptSeqRef.current) return;
       setMyPeerId(myId);
-      setActiveRoomCode(cleanCode);
       setIsHost(false);
       startMonitoringLoops();
       attemptConnect();
@@ -1375,14 +1484,20 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
     });
 
     peer.on('error', (err) => {
+      if (attemptSeq !== connectionAttemptSeqRef.current) return;
       const errType = (err as { type?: string })?.type;
       if (errType === 'peer-unavailable') {
         if (retryCount < MAX_RETRIES && !approved) {
           guestRetryTimeoutRef.current = setTimeout(() => {
-            if (!approved && peerRef.current && !peerRef.current.destroyed) {
+            if (
+              attemptSeq === connectionAttemptSeqRef.current &&
+              !approved &&
+              peerRef.current &&
+              !peerRef.current.destroyed
+            ) {
               attemptConnect();
             }
-          }, 2500);
+          }, 1800);
           return;
         }
         setRoomNotification(t('app.roomNotFound', { code: cleanCode }));
@@ -1419,6 +1534,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
       try {
         conn.send({
           type: 'join_accepted',
+          roomName: activeRoomNameRef.current || undefined,
           user: {
             ...currentUserRef.current,
             isHost: true,
@@ -1556,6 +1672,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
     isHost,
     myPeerId,
     activeRoomCode,
+    activeRoomName,
     connectedPeers: enrichedPeers,
     isConnected,
     isConnecting,
@@ -1570,6 +1687,11 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
     rejectJoinRequest,
     createRoom,
     joinFriendRoom,
+    renameActiveRoom,
+    renameRecentRoom,
+    removeRecentRoom,
+    clearRecentRooms,
+    cancelConnecting: leaveOrEndRoom,
     leaveOrEndRoom,
     kickPeer,
     remoteMutePeer,

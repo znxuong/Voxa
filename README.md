@@ -10,7 +10,7 @@
 
 ## 1. Tải bản cài đặt Windows cho người dùng cuối
 
-Tải trực tiếp bộ cài NSIS 64-bit (`Voxa_1.0.0_x64-setup.exe`, dung lượng `4,870,974` bytes):
+Tải trực tiếp bộ cài NSIS 64-bit (`Voxa_1.0.0_x64-setup.exe`, dung lượng `4,870,961` bytes):
 - Trong repo: [releases/Voxa_1.0.0_x64-setup.exe](releases/Voxa_1.0.0_x64-setup.exe)
 - Link tải trực tiếp: https://raw.githubusercontent.com/znxuong/Voxa/main/releases/Voxa_1.0.0_x64-setup.exe
 
@@ -30,7 +30,8 @@ Bộ cài cấu hình `installMode: "currentUser"`, tích hợp sẵn:
 | `04be855` | Sửa lỗi `getUserMedia` bật sớm khi mới mở app; thêm fallback cấu hình audio 48kHz; đóng gói font tiếng Việt offline. |
 | `42967b3` | Thiết kế lại toàn bộ giao diện theo phong cách **Commercial Obsidian Desktop UI** gọn nhẹ, đổi sang font **Inter**, thêm logo SVG riêng, tinh chỉnh kích thước cửa sổ `1080x680` và build lại `.exe` mới nhất. |
 | `489f56c` | Thêm tài liệu `README.md` chi tiết cho dev & AI bàn giao dự án. |
-| *(Mới nhất)* | Vá 4 lỗi WebRTC/VAD thực tế: đo ngưỡng VAD theo dải tần giọng nói (`computeSpeechLevel`), chuyển vòng lặp gate sang `setInterval` 30ms để thu tiếng bình thường khi thu nhỏ app/chơi game, luồng im lặng `createSilentAudioStream` cho máy không có mic vẫn nghe được cả phòng, và chống xung đột gọi chéo khi phòng có từ 3 người trở lên. |
+| `6656966` | Vá 4 lỗi WebRTC/VAD thực tế: đo ngưỡng VAD theo dải tần giọng nói (`computeSpeechLevel`), chuyển vòng lặp gate sang `setInterval` 30ms để thu tiếng bình thường khi thu nhỏ app/chơi game, luồng im lặng `createSilentAudioStream` cho máy không có mic vẫn nghe được cả phòng, và chống xung đột gọi chéo khi phòng có từ 3 người trở lên. |
+| *(Mới nhất)* | Thêm nút **Hủy kết nối** ngay lập tức khi đang tìm/kết nối phòng (giảm timeout tìm kiếm xuống `12s`), tính năng **Đặt tên phòng & đổi tên phòng đồng bộ P2P**, và **Xóa từng phòng / Xóa hết lịch sử phòng gần đây**. |
 
 ### Tổng hợp tính năng & kỹ thuật đã hoàn thiện
 
@@ -69,7 +70,7 @@ Bộ cài cấu hình `installMode: "currentUser"`, tích hợp sẵn:
 
 ### Số liệu bản build hiện tại
 - **Tổng số file theo dõi trên Git:** `101` files (sạch 100%, không sót file tạm).
-- **Bundle cài đặt hiện có:** `releases/Voxa_1.0.0_x64-setup.exe` (`4,870,974` bytes / `4.65 MiB`).
+- **Bundle cài đặt hiện có:** `releases/Voxa_1.0.0_x64-setup.exe` (`4,870,961` bytes / `4.65 MiB`).
 
 ---
 

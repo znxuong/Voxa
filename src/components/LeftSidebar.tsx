@@ -6,10 +6,12 @@ import {
   Hash,
   Lock,
   MicOff,
+  Pencil,
   Plus,
   Search,
   Settings,
   Shield,
+  Trash2,
   Unlock,
   UserCheck,
   UserX,
@@ -25,6 +27,7 @@ interface LeftSidebarProps {
   isHost: boolean;
   isConnecting: boolean;
   activeRoomCode: string;
+  activeRoomName: string;
   connectionStatus: string;
   connectedFriends: Friend[];
   recentRooms: RecentRoom[];
@@ -33,8 +36,13 @@ interface LeftSidebarProps {
   pendingJoinRequests: { peerId: string; user: Friend }[];
   onAcceptJoinRequest: (peerId: string) => void;
   onRejectJoinRequest: (peerId: string) => void;
-  onCreateRoom: () => void;
-  onJoinFriend: (code: string) => void;
+  onCreateRoom: (customName?: string) => void;
+  onJoinFriend: (code: string, knownName?: string) => void;
+  onCancelConnecting: () => void;
+  onRenameActiveRoom: (name: string) => void;
+  onRenameRecentRoom: (code: string, name: string) => void;
+  onRemoveRecentRoom: (code: string) => void;
+  onClearRecentRooms: () => void;
   onKickPeer: (peerId: string) => void;
   onRemoteMutePeer: (peerId: string) => void;
   isMuted: boolean;
@@ -51,6 +59,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   isHost,
   isConnecting,
   activeRoomCode,
+  activeRoomName,
   connectionStatus,
   connectedFriends,
   recentRooms,
@@ -61,6 +70,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onRejectJoinRequest,
   onCreateRoom,
   onJoinFriend,
+  onCancelConnecting,
+  onRenameActiveRoom,
+  onRenameRecentRoom,
+  onRemoveRecentRoom,
+  onClearRecentRooms,
   onKickPeer,
   onRemoteMutePeer,
   isMuted,
@@ -72,12 +86,21 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 }) => {
   const { t } = useLanguage();
   const [searchQuery, setSearchQuery] = useState('');
+  const [newRoomName, setNewRoomName] = useState('');
   const [roomCodeInput, setRoomCodeInput] = useState('');
   const [copied, setCopied] = useState(false);
 
+  // Inline editing states for active room & recent rooms
+  const [editingActiveName, setEditingActiveName] = useState(false);
+  const [activeNameDraft, setActiveNameDraft] = useState('');
+  const [editingRecentCode, setEditingRecentCode] = useState<string | null>(null);
+  const [recentNameDraft, setRecentNameDraft] = useState('');
+
   const query = searchQuery.trim().toLowerCase();
-  const filteredRecent = recentRooms.filter((r) =>
-    r.code.toLowerCase().includes(query)
+  const filteredRecent = recentRooms.filter(
+    (r) =>
+      r.code.toLowerCase().includes(query) ||
+      (r.name || '').toLowerCase().includes(query)
   );
   const allMembers = [
     { ...currentUser, isSpeaking: isSpeaking && !isMuted, isMuted, isLocal: true },
@@ -91,11 +114,31 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     setTimeout(() => setCopied(false), 1800);
   };
 
+  const handleCreateSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isConnecting || inRoom) return;
+    const name = newRoomName.trim();
+    onCreateRoom(name || undefined);
+    setNewRoomName('');
+  };
+
   const handleJoinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!roomCodeInput.trim() || isConnecting) return;
     onJoinFriend(roomCodeInput.trim());
     setRoomCodeInput('');
+  };
+
+  const submitActiveRename = (e: React.FormEvent) => {
+    e.preventDefault();
+    onRenameActiveRoom(activeNameDraft);
+    setEditingActiveName(false);
+  };
+
+  const submitRecentRename = (e: React.FormEvent, code: string) => {
+    e.preventDefault();
+    onRenameRecentRoom(code, recentNameDraft);
+    setEditingRecentCode(null);
   };
 
   return (
@@ -122,39 +165,82 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           </span>
         </div>
 
-        {/* Room Create / Join or Active Room Box */}
+        {/* Room Action Box: Active Room OR Connecting (with Cancel) OR Create/Join */}
         <div className="p-2.5 border-b border-white/[0.06] space-y-2 shrink-0">
           {inRoom ? (
             <div className="rounded-[6px] bg-[#181A1F] border border-white/[0.08] p-2.5 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-[10.5px] text-[#8F95A3]">{t('left.activeRoom')}</div>
-                  <div className="flex items-center gap-1.5 mt-0.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E] shrink-0" />
-                    <span className="font-mono-code text-[13px] font-semibold text-white tracking-wide truncate">
-                      #{activeRoomCode}
-                    </span>
+              {editingActiveName ? (
+                <form onSubmit={submitActiveRename} className="flex items-center gap-1">
+                  <input
+                    type="text"
+                    autoFocus
+                    maxLength={36}
+                    value={activeNameDraft}
+                    onChange={(e) => setActiveNameDraft(e.target.value)}
+                    placeholder="Tên phòng..."
+                    className="bg-[#0C0D0F] border border-[#2E6BE6] rounded-[4px] px-2 py-1 text-[12px] text-white outline-none flex-1 min-w-0"
+                  />
+                  <button
+                    type="submit"
+                    className="p-1 rounded-[4px] bg-[#2E6BE6] text-white hover:bg-[#2459C7]"
+                    title="Lưu tên phòng"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingActiveName(false)}
+                    className="p-1 rounded-[4px] bg-[#20232A] text-[#8F95A3] hover:text-white"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </form>
+              ) : (
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E] shrink-0" />
+                      <span className="text-[12.5px] font-semibold text-[#ECEEF2] truncate">
+                        {activeRoomName || `Phòng #${activeRoomCode}`}
+                      </span>
+                      {isHost && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveNameDraft(activeRoomName);
+                            setEditingActiveName(true);
+                          }}
+                          className="p-0.5 rounded text-[#5A606D] hover:text-[#ECEEF2] transition-colors shrink-0"
+                          title="Đổi tên phòng"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                    <div className="font-mono-code text-[11px] text-[#8F95A3] mt-0.5 pl-3">
+                      Mã: #{activeRoomCode}
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={handleCopy}
+                    className="h-6 px-2 rounded-[4px] bg-[#20232A] hover:bg-[#2A2E37] border border-white/[0.08] text-[11px] font-medium text-[#ECEEF2] flex items-center gap-1 transition-colors shrink-0"
+                    title={t('left.copyCode')}
+                  >
+                    {copied ? (
+                      <>
+                        <Check className="w-3 h-3 text-[#22C55E]" />
+                        <span>{t('left.copied')}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3 text-[#8F95A3]" />
+                        <span>Chép</span>
+                      </>
+                    )}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleCopy}
-                  className="h-6 px-2 rounded-[4px] bg-[#20232A] hover:bg-[#2A2E37] border border-white/[0.08] text-[11px] font-medium text-[#ECEEF2] flex items-center gap-1 transition-colors shrink-0"
-                  title={t('left.copyCode')}
-                >
-                  {copied ? (
-                    <>
-                      <Check className="w-3 h-3 text-[#22C55E]" />
-                      <span>{t('left.copied')}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3 h-3 text-[#8F95A3]" />
-                      <span>Chép</span>
-                    </>
-                  )}
-                </button>
-              </div>
+              )}
 
               {isHost && (
                 <button
@@ -223,18 +309,53 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 </div>
               )}
             </div>
-          ) : (
-            <>
+          ) : isConnecting ? (
+            <div className="rounded-[6px] bg-[#181A1F] border border-[#E5A00D]/40 p-2.5 space-y-2">
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-[#E5A00D] animate-pulse shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[12px] font-medium text-[#ECEEF2] truncate">
+                    {activeRoomName || `Phòng #${activeRoomCode}`}
+                  </div>
+                  <div className="text-[11px] text-[#8F95A3] truncate mt-0.5">
+                    {connectionStatus}
+                  </div>
+                </div>
+              </div>
               <button
                 type="button"
-                onClick={onCreateRoom}
-                disabled={isConnecting}
-                className="w-full h-8 rounded-[6px] bg-[#2E6BE6] hover:bg-[#2459C7] text-white text-[12.5px] font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                onClick={onCancelConnecting}
+                className="w-full h-7 rounded-[5px] bg-[#E5484D]/15 hover:bg-[#E5484D] border border-[#E5484D]/40 text-[#F87171] hover:text-white text-[12px] font-medium flex items-center justify-center gap-1.5 transition-colors"
               >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{isConnecting ? connectionStatus : t('left.createRoom')}</span>
+                <X className="w-3.5 h-3.5" />
+                <span>Hủy kết nối</span>
               </button>
+            </div>
+          ) : (
+            <>
+              {/* Create Room with Optional Name */}
+              <form onSubmit={handleCreateSubmit}>
+                <div className="h-8 flex items-center gap-1.5 bg-[#0C0D0F] border border-white/[0.08] focus-within:border-[#2E6BE6] rounded-[6px] pl-2.5 pr-1 transition-colors">
+                  <input
+                    type="text"
+                    maxLength={36}
+                    value={newRoomName}
+                    onChange={(e) => setNewRoomName(e.target.value)}
+                    placeholder="Tên phòng (tùy chọn)..."
+                    className="bg-transparent flex-1 text-[12px] text-[#ECEEF2] placeholder-[#5A606D] outline-none min-w-0"
+                  />
+                  <button
+                    type="submit"
+                    className="h-6 px-2.5 rounded-[4px] bg-[#2E6BE6] hover:bg-[#2459C7] text-[11.5px] font-medium text-white flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
+                    title={t('left.createRoom')}
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Tạo</span>
+                  </button>
+                </div>
+              </form>
 
+              {/* Join Room by Code */}
               <form onSubmit={handleJoinSubmit}>
                 <div className="h-8 flex items-center gap-1.5 bg-[#0C0D0F] border border-white/[0.08] focus-within:border-[#2E6BE6] rounded-[6px] pl-2.5 pr-1 transition-colors">
                   <Hash className="w-3.5 h-3.5 text-[#5A606D] shrink-0" />
@@ -243,13 +364,12 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     value={roomCodeInput}
                     onChange={(e) => setRoomCodeInput(e.target.value)}
                     placeholder={t('left.enterCodePlaceholder')}
-                    disabled={isConnecting}
                     className="bg-transparent flex-1 font-mono-code text-[12px] text-[#ECEEF2] placeholder-[#5A606D] outline-none min-w-0 uppercase"
                   />
                   <button
                     type="submit"
-                    disabled={!roomCodeInput.trim() || isConnecting}
-                    className="h-6 px-2.5 rounded-[4px] bg-[#1D2027] hover:bg-[#272B34] text-[11.5px] font-medium text-[#ECEEF2] disabled:opacity-35 transition-colors shrink-0"
+                    disabled={!roomCodeInput.trim()}
+                    className="h-6 px-2.5 rounded-[4px] bg-[#1D2027] hover:bg-[#272B34] text-[11.5px] font-medium text-[#ECEEF2] disabled:opacity-35 whitespace-nowrap transition-colors shrink-0"
                   >
                     Vào
                   </button>
@@ -269,7 +389,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Lọc nhanh..."
+                  placeholder="Tìm tên hoặc mã phòng..."
                   className="bg-transparent flex-1 text-[11.5px] text-[#ECEEF2] placeholder-[#5A606D] outline-none min-w-0"
                 />
                 {searchQuery && (
@@ -382,11 +502,23 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             </div>
           )}
 
-          {/* Recent Rooms */}
+          {/* Recent Rooms with Delete & Rename */}
           <div className="space-y-0.5">
-            <div className="px-1.5 pb-1 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#5A606D]">
-              {t('left.recentRooms')}
+            <div className="px-1.5 pb-1 flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[#5A606D]">
+              <span>{t('left.recentRooms')}</span>
+              {recentRooms.length > 0 && (
+                <button
+                  type="button"
+                  onClick={onClearRecentRooms}
+                  className="text-[10.5px] font-medium normal-case tracking-normal text-[#5A606D] hover:text-[#E5484D] flex items-center gap-1 transition-colors"
+                  title="Xóa toàn bộ lịch sử phòng"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>Xóa hết</span>
+                </button>
+              )}
             </div>
+
             {filteredRecent.length === 0 ? (
               <p className="px-2 py-1.5 text-[11.5px] text-[#5A606D]">
                 Chưa có phòng gần đây.
@@ -394,36 +526,112 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             ) : (
               filteredRecent.map((room) => {
                 const active = inRoom && activeRoomCode === room.code;
+                const editingThis = editingRecentCode === room.code;
+
+                if (editingThis) {
+                  return (
+                    <form
+                      key={room.code}
+                      onSubmit={(e) => submitRecentRename(e, room.code)}
+                      className="flex items-center gap-1 px-1.5 py-1 rounded-[5px] bg-[#181A1F]"
+                    >
+                      <input
+                        type="text"
+                        autoFocus
+                        maxLength={36}
+                        value={recentNameDraft}
+                        onChange={(e) => setRecentNameDraft(e.target.value)}
+                        placeholder={`Tên phòng #${room.code}...`}
+                        className="bg-[#0C0D0F] border border-[#2E6BE6] rounded-[4px] px-2 py-0.5 text-[11.5px] text-white outline-none flex-1 min-w-0"
+                      />
+                      <button
+                        type="submit"
+                        className="p-1 rounded-[4px] bg-[#2E6BE6] text-white"
+                      >
+                        <Check className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingRecentCode(null)}
+                        className="p-1 rounded-[4px] text-[#8F95A3] hover:text-white"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </form>
+                  );
+                }
+
                 return (
-                  <button
+                  <div
                     key={room.code}
-                    type="button"
-                    disabled={active || isConnecting}
-                    onClick={() => onJoinFriend(room.code)}
-                    className={`group w-full h-8 flex items-center justify-between px-2 rounded-[5px] text-left transition-colors ${
+                    className={`group flex items-center justify-between px-2 py-1.5 rounded-[5px] transition-colors ${
                       active
                         ? 'bg-[#1D2027] text-white'
                         : 'hover:bg-[#181A1F] text-[#8F95A3] hover:text-[#ECEEF2]'
                     }`}
                   >
-                    <div className="flex items-center gap-2 min-w-0">
+                    <button
+                      type="button"
+                      disabled={active || isConnecting}
+                      onClick={() => onJoinFriend(room.code, room.name)}
+                      className="flex items-center gap-2 min-w-0 flex-1 text-left disabled:cursor-default"
+                      title={room.name ? `${room.name} (#${room.code})` : `Phòng #${room.code}`}
+                    >
                       <Hash
                         className={`w-3.5 h-3.5 shrink-0 ${
                           active ? 'text-[#2E6BE6]' : 'text-[#5A606D]'
                         }`}
                       />
-                      <span className="font-mono-code text-[12px] font-medium truncate">
-                        {room.code}
-                      </span>
+                      <div className="min-w-0 flex-1">
+                        {room.name ? (
+                          <>
+                            <div className="text-[12px] font-medium text-[#ECEEF2] truncate leading-tight">
+                              {room.name}
+                            </div>
+                            <div className="font-mono-code text-[10.5px] text-[#5A606D] leading-tight">
+                              #{room.code}
+                            </div>
+                          </>
+                        ) : (
+                          <div className="font-mono-code text-[12px] font-medium truncate">
+                            {room.code}
+                          </div>
+                        )}
+                      </div>
+                    </button>
+
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      {active ? (
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E] mr-1" />
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditingRecentCode(room.code);
+                              setRecentNameDraft(room.name || '');
+                            }}
+                            className="opacity-0 group-hover:opacity-100 p-1 rounded-[4px] text-[#5A606D] hover:text-[#ECEEF2] hover:bg-white/[0.06] transition-all"
+                            title="Đổi tên phòng"
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onRemoveRecentRoom(room.code);
+                            }}
+                            className="opacity-0 group-hover:opacity-100 p-1 rounded-[4px] text-[#5A606D] hover:text-[#E5484D] hover:bg-white/[0.06] transition-all"
+                            title="Xóa khỏi danh sách"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </>
+                      )}
                     </div>
-                    {active ? (
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E] shrink-0" />
-                    ) : (
-                      <span className="text-[10.5px] text-[#5A606D] opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-                        Vào
-                      </span>
-                    )}
-                  </button>
+                  </div>
                 );
               })
             )}

@@ -98,6 +98,7 @@ export default function App() {
         isHost={voice.isHost}
         isConnecting={voice.isConnecting}
         activeRoomCode={voice.activeRoomCode}
+        activeRoomName={voice.activeRoomName}
         connectionStatus={voice.connectionStatus}
         connectedFriends={voice.connectedPeers}
         recentRooms={voice.recentRooms}
@@ -108,6 +109,11 @@ export default function App() {
         onRejectJoinRequest={voice.rejectJoinRequest}
         onCreateRoom={voice.createRoom}
         onJoinFriend={voice.joinFriendRoom}
+        onCancelConnecting={voice.cancelConnecting}
+        onRenameActiveRoom={voice.renameActiveRoom}
+        onRenameRecentRoom={voice.renameRecentRoom}
+        onRemoveRecentRoom={voice.removeRecentRoom}
+        onClearRecentRooms={voice.clearRecentRooms}
         onKickPeer={voice.kickPeer}
         onRemoteMutePeer={voice.remoteMutePeer}
         isMuted={voice.isMuted}
@@ -124,6 +130,8 @@ export default function App() {
       <VoiceStage
         inRoom={voice.inRoom}
         isHost={voice.isHost}
+        isConnecting={voice.isConnecting}
+        connectionStatus={voice.connectionStatus}
         currentUser={currentUser}
         participants={voice.connectedPeers}
         messages={messages}
@@ -133,6 +141,7 @@ export default function App() {
         isSpeaking={voice.isSpeaking}
         audioLevel={voice.audioLevel}
         activeRoomCode={voice.activeRoomCode}
+        activeRoomName={voice.activeRoomName}
         activeNoiseEngine={voice.activeNoiseEngine}
         noiseMode={voice.noiseMode}
         onChangeNoiseMode={voice.setNoiseMode}
@@ -151,6 +160,7 @@ export default function App() {
         }}
         onToggleMute={voice.toggleMute}
         onToggleDeafen={voice.toggleDeafen}
+        onCancelConnecting={voice.cancelConnecting}
         onLeaveRoom={voice.leaveOrEndRoom}
         roomNotification={voice.roomNotification}
         onClearNotification={voice.clearRoomNotification}
