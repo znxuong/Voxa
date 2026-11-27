@@ -10,7 +10,7 @@
 
 ## 1. Tải bản cài đặt Windows cho người dùng cuối
 
-Tải trực tiếp bộ cài NSIS 64-bit (`Voxa_1.0.0_x64-setup.exe`, dung lượng `4,876,871` bytes):
+Tải trực tiếp bộ cài NSIS 64-bit (`Voxa_1.0.0_x64-setup.exe`, dung lượng `4,875,096` bytes):
 - Trong repo: [releases/Voxa_1.0.0_x64-setup.exe](releases/Voxa_1.0.0_x64-setup.exe)
 - Link tải trực tiếp: https://raw.githubusercontent.com/znxuong/Voxa/main/releases/Voxa_1.0.0_x64-setup.exe
 
@@ -32,7 +32,8 @@ Bộ cài cấu hình `installMode: "currentUser"`, tích hợp sẵn:
 | `489f56c` | Thêm tài liệu `README.md` chi tiết cho dev & AI bàn giao dự án. |
 | `6656966` | Vá 4 lỗi WebRTC/VAD thực tế: đo ngưỡng VAD theo dải tần giọng nói (`computeSpeechLevel`), chuyển vòng lặp gate sang `setInterval` 30ms để thu tiếng bình thường khi thu nhỏ app/chơi game, luồng im lặng `createSilentAudioStream` cho máy không có mic vẫn nghe được cả phòng, và chống xung đột gọi chéo khi phòng có từ 3 người trở lên. |
 | `1529d58` | Thêm nút **Hủy kết nối** ngay lập tức khi đang tìm/kết nối phòng (giảm timeout tìm kiếm xuống `12s`), tính năng **Đặt tên phòng & đổi tên phòng đồng bộ P2P**, và **Xóa từng phòng / Xóa hết lịch sử phòng gần đây**. |
-| *(Mới nhất)* | Tinh chỉnh độ tương phản & chiều sâu giao diện (nền Slate `#111318`/`#16181F`/`#1A1D26`, nhấn `#3B82F6`, thanh trái `280px`, thanh trên `48px`, tách rõ ô đặt tên & nút Tạo phòng, thêm empty-state cho `Phòng gần đây`) và build lại `.exe` mới nhất. |
+| `fdbeda8` | Tinh chỉnh độ tương phản & chiều sâu giao diện (nền Slate `#111318`/`#16181F`/`#1A1D26`, nhấn `#3B82F6`, thanh trái `280px`, thanh trên `48px`, tách rõ ô đặt tên & nút Tạo phòng, thêm empty-state cho `Phòng gần đây`). |
+| *(Mới nhất)* | Thiết kế lại cửa sổ **Cài đặt (`SettingsModal.tsx`)** dạng 2 cột desktop thương mại (`780x576`, menu trái `200px` chia 4 mục `Thiết bị & Thu giọng`, `Lọc ồn & Âm sắc`, `Kết nối & Mạng`, `Giao diện & Hệ thống`), thay các thẻ xanh kiểu AI bằng bảng dòng gọn với nút gạt `ToggleSwitch` và lưới lọc ồn `2x2` cân đối không cần cuộn. |
 
 ### Tổng hợp tính năng & kỹ thuật đã hoàn thiện
 
@@ -71,7 +72,7 @@ Bộ cài cấu hình `installMode: "currentUser"`, tích hợp sẵn:
 
 ### Số liệu bản build hiện tại
 - **Tổng số file theo dõi trên Git:** `101` files (sạch 100%, không sót file tạm).
-- **Bundle cài đặt hiện có:** `releases/Voxa_1.0.0_x64-setup.exe` (`4,876,871` bytes / `4.65 MiB`).
+- **Bundle cài đặt hiện có:** `releases/Voxa_1.0.0_x64-setup.exe` (`4,875,096` bytes / `4.65 MiB`).
 
 ---
 
