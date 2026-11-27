@@ -91,7 +91,7 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-screen w-screen bg-[#0C0D0F] text-[#ECEEF2] overflow-hidden select-none">
+    <div className="flex h-screen w-screen bg-[#111318] text-[#F1F5F9] overflow-hidden select-none">
       <LeftSidebar
         currentUser={currentUser}
         inRoom={voice.inRoom}

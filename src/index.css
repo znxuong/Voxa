@@ -5,8 +5,8 @@
 html,
 body,
 #root {
-  background-color: #0c0d0f;
-  color: #eceef2;
+  background-color: #111318;
+  color: #f1f5f9;
   width: 100%;
   height: 100%;
   margin: 0;
@@ -23,6 +23,12 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
+.surface-card {
+  background-color: #1a1d26;
+  border: 1px solid #282d3b;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
 /* Custom thin commercial scrollbar */
 ::-webkit-scrollbar {
   width: 5px;
@@ -34,12 +40,12 @@ body,
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(168, 177, 194, 0.18);
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(168, 177, 194, 0.32);
 }
 
 /* Compact precision fader for desktop volume sliders */
@@ -47,7 +53,7 @@ input[type='range'].studio-slider {
   -webkit-appearance: none;
   appearance: none;
   height: 4px;
-  background: #23262e;
+  background: #2b3040;
   border-radius: 2px;
   outline: none;
 }
@@ -55,11 +61,12 @@ input[type='range'].studio-slider {
 input[type='range'].studio-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 12px;
-  height: 12px;
-  border-radius: 3px;
-  background: #eceef2;
-  border: 1px solid rgba(0, 0, 0, 0.35);
+  width: 13px;
+  height: 13px;
+  border-radius: 4px;
+  background: #f1f5f9;
+  border: 1px solid #1e2330;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
   cursor: pointer;
   transition: transform 0.1s ease, background-color 0.1s ease;
 }
