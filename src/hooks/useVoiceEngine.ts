@@ -636,8 +636,13 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
       refreshDevices();
       return handle.processedStream;
     } catch (err) {
-      console.warn('Microphone access failed:', err);
-      setRoomNotification(t('app.micError'));
+      const errName = (err as { name?: string })?.name || '';
+      console.warn('Microphone access failed:', errName, err);
+      if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+        setRoomNotification('Không tìm thấy micro trên máy. Bạn vẫn có thể nghe bạn bè và nhắn tin.');
+      } else {
+        setRoomNotification(t('app.micError'));
+      }
       return null;
     }
   }, [
@@ -652,9 +657,11 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
     t,
   ]);
 
-  // Rebuild audio pipeline automatically when device or DSP filter toggles change
+  // Only re-initialize mic automatically if mic pipeline is already active (inside a call or mic check)
   useEffect(() => {
-    initLocalAudio();
+    if (micPipelineRef.current) {
+      initLocalAudio();
+    }
   }, [initLocalAudio]);
 
   // Clean up one peer
@@ -1520,6 +1527,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
     micMonitorEnabled,
     setMicMonitorEnabled,
     activeNoiseEngine,
+    startMicCheck: initLocalAudio,
 
     // Voice input & PTT
     voiceInputMode,

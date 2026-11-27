@@ -70,23 +70,24 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4 select-none">
-      <div className="studio-card rounded-3xl w-full max-w-md shadow-2xl p-6 space-y-5 relative animate-fade-in">
+    <div className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-4 select-none">
+      <div className="bg-[#1B1C24] border border-white/[0.09] rounded-2xl w-full max-w-md shadow-2xl p-6 space-y-5 relative animate-fade-in">
         {isEditing && onClose && (
           <button
+            type="button"
             onClick={onClose}
-            className="absolute top-4 right-4 p-2 rounded-xl text-studio-muted hover:text-white hover:bg-white/10 transition-colors"
+            className="absolute top-4 right-4 p-2 rounded-xl text-[#8E92A4] hover:text-white hover:bg-white/10 transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         )}
 
         <div className="text-center space-y-1.5">
-          <div className="w-11 h-11 mx-auto rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
-            <AudioWaveform className="w-5 h-5" />
+          <div className="w-12 h-12 mx-auto rounded-2xl bg-[#5B61F6] flex items-center justify-center text-white">
+            <AudioWaveform className="w-6 h-6" />
           </div>
-          <h2 className="text-base font-bold text-white">{t('profile.title')}</h2>
-          <p className="text-xs text-studio-muted">
+          <h2 className="text-[18px] font-bold text-white">{t('profile.title')}</h2>
+          <p className="text-[13px] text-[#8E92A4]">
             {isEditing ? t('profile.subtitle') : APP_CONFIG.fullTitle}
           </p>
         </div>
@@ -97,23 +98,23 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               <img
                 src={activeAvatar}
                 alt="Avatar"
-                className="w-20 h-20 rounded-full object-cover ring-4 ring-emerald-500/70"
+                className="w-20 h-20 rounded-full object-cover ring-4 ring-[#5B61F6]/60"
               />
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="absolute inset-0 rounded-full bg-black/60 opacity-0 group-hover:opacity-100 flex flex-col items-center justify-center text-[10px] text-white transition-opacity"
+                className="absolute inset-0 rounded-full bg-black/65 opacity-0 group-hover:opacity-100 flex flex-col items-center justify-center text-[12px] font-medium text-white transition-opacity"
               >
-                <Upload className="w-4 h-4 mb-0.5 text-emerald-400" />
+                <Upload className="w-4 h-4 mb-0.5 text-[#5EEAD4]" />
                 {t('profile.upload')}
               </button>
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-[11px] font-medium text-studio-muted">{t('profile.name')}</label>
-            <div className="bg-studio-bg border border-studio-border focus-within:border-emerald-400 rounded-xl px-3 py-2 flex items-center gap-2">
-              <UserIcon className="w-4 h-4 text-emerald-400" />
+            <label className="text-[13px] font-medium text-[#D1D5DB]">{t('profile.name')}</label>
+            <div className="bg-[#13141A] border border-white/[0.08] focus-within:border-[#5B61F6] rounded-xl px-3.5 py-2.5 flex items-center gap-2.5">
+              <UserIcon className="w-4 h-4 text-[#5B61F6]" />
               <input
                 type="text"
                 required
@@ -121,34 +122,34 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder={t('profile.namePlaceholder')}
-                className="bg-transparent flex-1 text-xs text-white placeholder-gray-500 outline-none"
+                className="bg-transparent flex-1 text-[14px] text-white placeholder-[#7B7F94] outline-none"
               />
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-[11px] font-medium text-studio-muted">{t('profile.status')}</label>
-            <div className="bg-studio-bg border border-studio-border focus-within:border-emerald-400 rounded-xl px-3 py-2 flex items-center gap-2">
-              <Smile className="w-4 h-4 text-sky-400" />
+            <label className="text-[13px] font-medium text-[#D1D5DB]">{t('profile.status')}</label>
+            <div className="bg-[#13141A] border border-white/[0.08] focus-within:border-[#5B61F6] rounded-xl px-3.5 py-2.5 flex items-center gap-2.5">
+              <Smile className="w-4 h-4 text-[#5EEAD4]" />
               <input
                 type="text"
                 value={customStatus}
                 onChange={(e) => setCustomStatus(e.target.value)}
                 placeholder={t('profile.statusPlaceholder')}
-                className="bg-transparent flex-1 text-xs text-white placeholder-gray-500 outline-none"
+                className="bg-transparent flex-1 text-[14px] text-white placeholder-[#7B7F94] outline-none"
               />
             </div>
           </div>
 
           <div className="space-y-2">
-            <div className="flex items-center justify-between text-[11px] text-studio-muted">
+            <div className="flex items-center justify-between text-[13px] text-[#8E92A4]">
               <span>{t('profile.avatar')}</span>
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="text-emerald-400 hover:underline flex items-center gap-1"
+                className="text-[#5B61F6] hover:underline font-medium flex items-center gap-1"
               >
-                <Upload className="w-3 h-3" /> {t('profile.upload')}
+                <Upload className="w-3.5 h-3.5" /> {t('profile.upload')}
               </button>
             </div>
             <input
@@ -158,7 +159,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               onChange={handleFileUpload}
               className="hidden"
             />
-            <div className="grid grid-cols-6 gap-2">
+            <div className="grid grid-cols-6 gap-2.5">
               {presets.map((av, idx) => {
                 const selected = !customUploadedAvatar && selectedPresetIdx === idx;
                 return (
@@ -170,12 +171,12 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       setSelectedPresetIdx(idx);
                     }}
                     className={`relative rounded-full p-0.5 transition-all ${
-                      selected ? 'ring-2 ring-emerald-400 scale-105' : 'opacity-70 hover:opacity-100'
+                      selected ? 'ring-2 ring-[#5B61F6] scale-105' : 'opacity-75 hover:opacity-100'
                     }`}
                   >
-                    <img src={av} alt={`Preset ${idx}`} className="w-10 h-10 rounded-full object-cover" />
+                    <img src={av} alt={`Preset ${idx}`} className="w-11 h-11 rounded-full object-cover" />
                     {selected && (
-                      <span className="absolute -bottom-0.5 -right-0.5 bg-emerald-400 text-slate-950 p-0.5 rounded-full">
+                      <span className="absolute -bottom-0.5 -right-0.5 bg-[#5B61F6] text-white p-0.5 rounded-full">
                         <Check className="w-2.5 h-2.5 stroke-[3]" />
                       </span>
                     )}
@@ -185,12 +186,12 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             </div>
           </div>
 
-          <div className="flex gap-2.5 pt-2">
+          <div className="flex gap-3 pt-2">
             {isEditing && onClose && (
               <button
                 type="button"
                 onClick={onClose}
-                className="flex-1 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 font-medium text-xs border border-studio-border transition-colors"
+                className="flex-1 py-2.5 rounded-xl bg-[#242530] hover:bg-[#2E303E] text-[#D1D5DB] font-semibold text-[13.5px] transition-colors"
               >
                 {t('profile.cancel')}
               </button>
@@ -198,7 +199,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             <button
               type="submit"
               disabled={!name.trim()}
-              className="flex-1 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition-colors disabled:opacity-40"
+              className="flex-1 py-2.5 rounded-xl bg-[#5B61F6] hover:bg-[#4F55E6] text-white font-semibold text-[13.5px] transition-colors disabled:opacity-40"
             >
               {isEditing ? t('profile.save') : t('profile.enterApp')}
             </button>

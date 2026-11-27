@@ -1,26 +1,31 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   AlertCircle,
   AudioWaveform,
   Crown,
   Headphones,
   HeadphoneOff,
+  ImagePlus,
   Keyboard,
+  LayoutGrid,
+  MessageSquare,
   Mic,
   MicOff,
-  MoreHorizontal,
   PhoneOff,
-  PlusCircle,
+  Plus,
+  Send,
+  Settings,
   ShieldCheck,
-  UserPlus,
-  Users,
+  SlidersHorizontal,
   Volume2,
   VolumeX,
   Wifi,
   X,
+  ZoomIn,
 } from 'lucide-react';
-import { Friend, NoiseSuppressionMode, VoiceInputMode } from '../types';
+import { Friend, Message, NoiseSuppressionMode, VoiceInputMode } from '../types';
 import { useLanguage } from '../i18n';
+import { resizeImageFile } from '../utils/avatar';
 
 interface VoiceStageProps {
   inRoom: boolean;
@@ -28,6 +33,8 @@ interface VoiceStageProps {
   isConnecting: boolean;
   currentUser: Friend;
   participants: Friend[];
+  messages: Message[];
+  onSendMessage: (text: string, imageUrl?: string) => void;
   isMuted: boolean;
   isDeafened: boolean;
   isSpeaking: boolean;
@@ -42,20 +49,19 @@ interface VoiceStageProps {
   pttKeyLabel: string;
   micMonitorEnabled: boolean;
   onToggleMicMonitor: () => void;
+  onStartMicCheck: () => void;
   onSetPeerVolume: (peerId: string, volume: number) => void;
   onToggleLocalMutePeer: (peerId: string) => void;
-  onOpenProfileModal: () => void;
   onOpenSettings: () => void;
   onToggleMute: () => void;
   onToggleDeafen: () => void;
   onCreateRoom: () => void;
-  onJoinFriend: (code: string) => void;
   onLeaveRoom: () => void;
   roomNotification: string | null;
   onClearNotification: () => void;
+  activeNav: 'chat' | 'members' | 'audio';
+  onChangeNav: (nav: 'chat' | 'members' | 'audio') => void;
 }
-
-const WAVEFORM_HEIGHTS = [30, 56, 84, 48, 95, 62, 88, 42, 74, 38, 60, 32];
 
 export const VoiceStage: React.FC<VoiceStageProps> = ({
   inRoom,
@@ -63,6 +69,8 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
   isConnecting,
   currentUser,
   participants,
+  messages,
+  onSendMessage,
   isMuted,
   isDeafened,
   isSpeaking,
@@ -77,33 +85,39 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
   pttKeyLabel,
   micMonitorEnabled,
   onToggleMicMonitor,
+  onStartMicCheck,
   onSetPeerVolume,
   onToggleLocalMutePeer,
-  onOpenProfileModal,
   onOpenSettings,
   onToggleMute,
   onToggleDeafen,
   onCreateRoom,
-  onJoinFriend,
   onLeaveRoom,
   roomNotification,
   onClearNotification,
+  activeNav,
+  onChangeNav,
 }) => {
   const { t } = useLanguage();
-  const [lobbyCode, setLobbyCode] = useState('');
-  const [volumeMenuPeerId, setVolumeMenuPeerId] = useState<string | null>(null);
+  const [inputText, setInputText] = useState('');
+  const [pendingImage, setPendingImage] = useState<string | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<string | null>(null);
+  const [volumePeerId, setVolumePeerId] = useState<string | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
 
   const allParticipants = [
     { ...currentUser, isSpeaking: isSpeaking && !isMuted, isMuted, isDeafened, isLocal: true },
     ...participants.map((p) => ({ ...p, isLocal: false })),
   ];
 
-  const handleLobbyJoin = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!lobbyCode.trim() || isConnecting) return;
-    onJoinFriend(lobbyCode.trim());
-    setLobbyCode('');
-  };
+  const speakingNames = allParticipants
+    .filter((p) => p.isSpeaking && !p.isMuted)
+    .map((p) => p.name);
 
   const cycleNoiseMode = () => {
     const order: NoiseSuppressionMode[] = ['gtcrn', 'rnnoise', 'webrtc', 'off'];
@@ -111,464 +125,723 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
     onChangeNoiseMode(order[(idx + 1) % order.length]);
   };
 
+  const handleImageFile = async (file: File) => {
+    try {
+      const dataUrl = await resizeImageFile(file, 1024, 0.84);
+      setPendingImage(dataUrl);
+    } catch {}
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) handleImageFile(file);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handlePaste = (e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type.startsWith('image/')) {
+        const file = items[i].getAsFile();
+        if (file) {
+          handleImageFile(file);
+          e.preventDefault();
+          break;
+        }
+      }
+    }
+  };
+
+  const handleSubmitChat = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inRoom || (!inputText.trim() && !pendingImage)) return;
+    onSendMessage(inputText.trim(), pendingImage || undefined);
+    setInputText('');
+    setPendingImage(null);
+  };
+
   const noiseLabel = t(`stage.noiseMode.${activeNoiseEngine}`);
 
   return (
     <main
-      onClick={() => setVolumeMenuPeerId(null)}
-      className="flex-1 h-full bg-[#12151B] flex flex-col justify-between p-6 min-w-0 select-none overflow-hidden"
+      onClick={() => setVolumePeerId(null)}
+      className="flex-1 h-full bg-[#13141A] flex flex-col min-w-0 select-none overflow-hidden"
     >
-      {/* Header */}
-      <header className="flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
-          <h1 className="text-xl font-bold text-white tracking-tight truncate">
-            {inRoom ? `Phòng #${activeRoomCode}` : 'Sảnh chờ Voxa'}
-          </h1>
-          {inRoom && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#34D399]/15 text-[#34D399] text-xs font-medium shrink-0">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#34D399]" />
-              Live
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={cycleNoiseMode}
-            className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors shrink-0 ${
-              activeNoiseEngine !== 'off'
-                ? 'bg-[#222731] border-[#34D399]/40 text-[#34D399]'
-                : 'bg-[#222731] border-[#2D3340] text-[#8B93A4]'
-            }`}
-            title={t('settings.aiDenoiseTitle')}
-          >
-            {noiseLabel}
-          </button>
+      {/* Top Room Header */}
+      <header className="h-[74px] px-6 border-b border-white/[0.06] flex items-center justify-between gap-4 shrink-0">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-11 h-11 rounded-2xl bg-[#5B61F6]/20 border border-[#5B61F6]/35 flex items-center justify-center text-[#818CF8] shrink-0">
+            <AudioWaveform className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2.5">
+              <h2 className="text-[16px] font-bold text-white truncate">
+                {inRoom ? `Phòng #${activeRoomCode}` : 'Voxa — Voice & Chat'}
+              </h2>
+              {inRoom && (
+                <span className="px-2 py-0.5 rounded-md bg-[#5B61F6] text-white text-[11px] font-bold tracking-wide shrink-0">
+                  LIVE
+                </span>
+              )}
+            </div>
+            <p className="text-[13px] text-[#8E92A4] truncate mt-0.5">
+              {inRoom ? (
+                <>
+                  {allParticipants.length} thành viên ·{' '}
+                  <span className="text-[#34D399] font-medium">{noiseLabel}</span>
+                </>
+              ) : (
+                <>
+                  Sẵn sàng kết nối ·{' '}
+                  <span className="text-[#34D399] font-medium">{noiseLabel}</span>
+                </>
+              )}
+            </p>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#222731] border border-[#2D3340] text-xs font-medium text-[#D1D5DB] shrink-0">
-          <Users className="w-4 h-4 text-[#8B93A4]" />
-          <span>{inRoom ? `${allParticipants.length} / 8` : '0 / 8'}</span>
+        {/* Right Header Action Buttons */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleMute}
+            className={`w-10 h-10 rounded-xl border flex items-center justify-center transition-colors ${
+              !isMuted
+                ? 'bg-[#5B61F6] border-[#5B61F6] text-white'
+                : 'bg-[#1E1F29] border-[#EF4444]/60 text-[#EF4444]'
+            }`}
+            title={isMuted ? t('dock.micOn') : t('dock.micOff')}
+          >
+            {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleDeafen}
+            className={`w-10 h-10 rounded-xl border flex items-center justify-center transition-colors ${
+              isDeafened
+                ? 'bg-[#EF4444]/15 border-[#EF4444]/60 text-[#EF4444]'
+                : 'bg-[#1E1F29] border-white/[0.08] text-[#D1D5DB] hover:text-white'
+            }`}
+            title={isDeafened ? t('dock.deafenOn') : t('dock.deafenOff')}
+          >
+            {isDeafened ? <HeadphoneOff className="w-4 h-4" /> : <Headphones className="w-4 h-4" />}
+          </button>
+
+          {inRoom && (
+            <button
+              type="button"
+              onClick={() => onChangeNav(activeNav === 'members' ? 'chat' : 'members')}
+              className={`w-10 h-10 rounded-xl border flex items-center justify-center transition-colors ${
+                activeNav === 'members'
+                  ? 'bg-[#5B61F6] border-[#5B61F6] text-white'
+                  : 'bg-[#1E1F29] border-white/[0.08] text-[#D1D5DB] hover:text-white'
+              }`}
+              title={activeNav === 'members' ? 'Chuyển sang Chat' : 'Xem lưới thành viên & Âm lượng'}
+            >
+              {activeNav === 'members' ? (
+                <MessageSquare className="w-4 h-4" />
+              ) : (
+                <LayoutGrid className="w-4 h-4" />
+              )}
+            </button>
+          )}
+
+          {inRoom && (
+            <button
+              type="button"
+              onClick={onLeaveRoom}
+              className="h-10 px-3.5 rounded-xl bg-[#EF4444] hover:bg-[#DC2626] text-white font-semibold text-[13px] flex items-center gap-1.5 transition-colors"
+              title={isHost ? t('left.endRoom') : t('left.leaveRoom')}
+            >
+              <PhoneOff className="w-4 h-4" />
+              <span>{isHost ? t('left.endRoom') : t('left.leaveRoom')}</span>
+            </button>
+          )}
         </div>
       </header>
 
-      {/* Notification Banner */}
+      {/* Dismissible Notification */}
       {roomNotification && (
-        <div className="mt-3 px-3.5 py-2 rounded-lg bg-[#222731] border border-[#F59E0B]/50 flex items-center justify-between text-[#FDE68A] text-xs shrink-0 animate-fade-in">
-          <div className="flex items-center gap-2">
+        <div className="mx-6 mt-4 px-4 py-2.5 rounded-xl bg-[#1E1F29] border border-[#F59E0B]/40 flex items-center justify-between text-[#FDE68A] text-[13px] shrink-0">
+          <div className="flex items-center gap-2.5">
             <AlertCircle className="w-4 h-4 text-[#F59E0B] shrink-0" />
             <span>{roomNotification}</span>
           </div>
           <button
             type="button"
             onClick={onClearNotification}
-            className="p-1 rounded hover:bg-[#2D3340] text-[#FDE68A]"
+            className="p-1 rounded-lg hover:bg-white/10"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
-      {/* Center Stage Content */}
-      {!inRoom ? (
-        <div className="flex-1 flex flex-col items-center justify-center py-4 min-h-0 overflow-y-auto">
-          <div className="w-full max-w-2xl space-y-5">
-            <div className="text-center space-y-2">
-              <div className="w-12 h-12 mx-auto rounded-xl bg-[#222731] border border-[#2D3340] flex items-center justify-center text-[#34D399]">
-                <AudioWaveform className="w-6 h-6" />
-              </div>
-              <h2 className="text-lg font-bold text-white">{t('stage.heroTitle')}</h2>
-              <p className="text-xs text-[#8B93A4] max-w-md mx-auto leading-relaxed">
-                {t('stage.heroDesc')}
+      {/* VIEW A: Audio Check Tab or Lobby when not in room */}
+      {(!inRoom && activeNav !== 'audio') ? (
+        <div className="flex-1 flex flex-col items-center justify-center p-8">
+          <div className="max-w-md w-full text-center space-y-6">
+            <div className="w-16 h-16 mx-auto rounded-2xl bg-[#1E1F29] border border-white/[0.08] flex items-center justify-center text-[#5B61F6]">
+              <AudioWaveform className="w-8 h-8" />
+            </div>
+            <div className="space-y-2">
+              <h1 className="text-[22px] font-bold text-white tracking-tight">
+                Sẵn sàng trò chuyện
+              </h1>
+              <p className="text-[14px] text-[#8E92A4] leading-relaxed">
+                Tạo phòng thoại riêng chỉ với 1 chạm hoặc nhập mã phòng từ bạn bè ở cột bên trái để bắt đầu.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="bg-[#222731] border border-[#2D3340] rounded-xl p-5 flex flex-col justify-between gap-4">
-                <div className="space-y-1.5">
-                  <div className="w-9 h-9 rounded-lg bg-[#1A1E26] border border-[#2D3340] text-[#34D399] flex items-center justify-center">
-                    <Crown className="w-4 h-4" />
-                  </div>
-                  <h3 className="text-sm font-semibold text-white">{t('stage.createCardTitle')}</h3>
-                  <p className="text-xs text-[#8B93A4] leading-relaxed">
-                    {t('stage.createCardDesc')}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={onCreateRoom}
-                  disabled={isConnecting}
-                  className="w-full py-2.5 px-4 rounded-lg bg-[#5B8DEF] hover:bg-[#4B7DE0] text-white font-semibold text-xs transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
-                >
-                  <PlusCircle className="w-4 h-4" />
-                  <span>{t('left.createRoom')}</span>
-                </button>
-              </div>
+            <div className="flex items-center justify-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={onCreateRoom}
+                disabled={isConnecting}
+                className="px-5 py-3 rounded-xl bg-[#5B61F6] hover:bg-[#4F55E6] text-white font-semibold text-[14px] flex items-center gap-2 transition-colors disabled:opacity-50"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Tạo phòng thoại mới</span>
+              </button>
 
-              <div className="bg-[#222731] border border-[#2D3340] rounded-xl p-5 flex flex-col justify-between gap-4">
-                <div className="space-y-1.5">
-                  <div className="w-9 h-9 rounded-lg bg-[#1A1E26] border border-[#2D3340] text-[#5B8DEF] flex items-center justify-center">
-                    <UserPlus className="w-4 h-4" />
-                  </div>
-                  <h3 className="text-sm font-semibold text-white">{t('stage.joinCardTitle')}</h3>
-                  <p className="text-xs text-[#8B93A4] leading-relaxed">
-                    {t('stage.joinCardDesc')}
-                  </p>
-                </div>
-                <form
-                  onSubmit={handleLobbyJoin}
-                  className="flex items-center gap-2 bg-[#1A1E26] border border-[#2D3340] focus-within:border-[#5B8DEF] rounded-lg p-1"
-                >
-                  <input
-                    type="text"
-                    value={lobbyCode}
-                    onChange={(e) => setLobbyCode(e.target.value.toUpperCase())}
-                    placeholder={t('left.enterCodePlaceholder')}
-                    disabled={isConnecting}
-                    className="bg-transparent flex-1 text-xs text-white placeholder-[#7C8494] outline-none px-2 font-mono uppercase min-w-0"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!lobbyCode.trim() || isConnecting}
-                    className="px-3.5 py-1.5 rounded-md bg-[#5B8DEF] hover:bg-[#4B7DE0] text-white font-semibold text-xs transition-colors disabled:opacity-40 shrink-0"
-                  >
-                    {t('left.join')}
-                  </button>
-                </form>
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeNav('audio');
+                  onStartMicCheck();
+                }}
+                className="px-4 py-3 rounded-xl bg-[#1E1F29] hover:bg-[#262835] border border-white/[0.08] text-[#E5E7EB] font-semibold text-[14px] flex items-center gap-2 transition-colors"
+              >
+                <Mic className="w-4 h-4 text-[#34D399]" />
+                <span>Thử Micro</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : activeNav === 'audio' ? (
+        /* Audio & Noise Isolation Check View */
+        <div className="flex-1 overflow-y-auto p-6 flex flex-col items-center justify-center">
+          <div className="w-full max-w-xl bg-[#1B1C24] border border-white/[0.07] rounded-2xl p-6 space-y-5">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-[17px] font-bold text-white">Kiểm tra Micro &amp; Lọc ồn AI</h3>
+                <p className="text-[13px] text-[#8E92A4] mt-0.5">
+                  Nghe thử giọng nói sau khi tách tạp âm và chọn chế độ phù hợp.
+                </p>
               </div>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="px-3.5 py-2 rounded-xl bg-[#242530] hover:bg-[#2E303E] text-[13px] font-semibold text-white flex items-center gap-1.5"
+              >
+                <Settings className="w-4 h-4" /> Nâng cao
+              </button>
             </div>
 
-            {/* Mic Test Strip */}
-            <div className="bg-[#222731] border border-[#2D3340] rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs">
-                <Mic
-                  className={`w-4 h-4 ${
-                    isMuted ? 'text-[#EF4444]' : isSpeaking ? 'text-[#34D399]' : 'text-[#8B93A4]'
-                  }`}
-                />
-                <span className="font-medium text-white">{t('stage.micCheckLabel')}</span>
+            {/* Live Level Meter */}
+            <div className="bg-[#13141A] border border-white/[0.06] rounded-xl p-4 space-y-3">
+              <div className="flex items-center justify-between text-[13px]">
+                <span className="font-medium text-white flex items-center gap-2">
+                  <Mic className={`w-4 h-4 ${isSpeaking && !isMuted ? 'text-[#34D399]' : 'text-[#8E92A4]'}`} />
+                  Mức thu âm trực tiếp
+                </span>
+                <span className={isSpeaking && !isMuted ? 'text-[#34D399] font-semibold' : 'text-[#8E92A4]'}>
+                  {isMuted ? 'Đang tắt mic' : isSpeaking ? 'Đang thu giọng' : 'Im lặng'}
+                </span>
               </div>
-
-              <div className="flex-1 min-w-[140px] max-w-xs h-2 bg-[#1A1E26] rounded-full overflow-hidden border border-[#2D3340]">
+              <div className="w-full h-2.5 bg-[#242530] rounded-full overflow-hidden">
                 <div
                   className={`h-full transition-all duration-75 ${
-                    isSpeaking && !isMuted ? 'bg-[#34D399]' : 'bg-[#5B8DEF]/50'
+                    isSpeaking && !isMuted ? 'bg-[#34D399]' : 'bg-[#5B61F6]/60'
                   }`}
                   style={{ width: `${isMuted ? 0 : Math.min(100, audioLevel)}%` }}
                 />
               </div>
-
-              <div className="flex items-center gap-2">
+              <div className="flex items-center justify-between pt-1">
                 <button
                   type="button"
-                  onClick={onToggleMicMonitor}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                  onClick={() => {
+                    onStartMicCheck();
+                    onToggleMicMonitor();
+                  }}
+                  className={`px-3.5 py-2 rounded-xl text-[13px] font-semibold transition-colors ${
                     micMonitorEnabled
-                      ? 'bg-[#34D399]/15 border-[#34D399] text-[#34D399]'
-                      : 'bg-[#1A1E26] border-[#2D3340] text-[#D1D5DB] hover:text-white'
+                      ? 'bg-[#34D399] text-[#0F172A]'
+                      : 'bg-[#5B61F6] hover:bg-[#4F55E6] text-white'
                   }`}
                 >
                   {micMonitorEnabled ? t('settings.micMonitorStop') : t('settings.micMonitor')}
                 </button>
                 <button
                   type="button"
-                  onClick={onOpenSettings}
-                  className="px-2.5 py-1 rounded-lg bg-[#1A1E26] border border-[#2D3340] text-[11px] text-[#D1D5DB] hover:text-white"
+                  onClick={() => onChangeVoiceInputMode(voiceInputMode === 'vad' ? 'ptt' : 'vad')}
+                  className="px-3.5 py-2 rounded-xl bg-[#242530] hover:bg-[#2E303E] text-[13px] font-medium text-[#D1D5DB] flex items-center gap-2"
                 >
-                  {t('dock.settings')}
+                  <Keyboard className="w-4 h-4 text-[#5B61F6]" />
+                  {voiceInputMode === 'ptt' ? `Nhấn giữ [${pttKeyLabel}]` : 'Tự động thu giọng (VAD)'}
                 </button>
               </div>
             </div>
+
+            {/* Denoise Mode Quick Pick */}
+            <div className="grid grid-cols-2 gap-3">
+              {(
+                [
+                  { id: 'gtcrn', title: 'AI GTCRN', desc: 'Tách giọng mạnh, cắt ồn quạt & phím' },
+                  { id: 'rnnoise', title: 'AI RNNoise SIMD', desc: 'Siêu nhẹ CPU, giọng tự nhiên' },
+                  { id: 'webrtc', title: 'Chuẩn WebRTC', desc: 'Bộ lọc mặc định Windows' },
+                  { id: 'off', title: 'Tắt lọc ồn', desc: 'Giữ nguyên âm thanh gốc' },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onChangeNoiseMode(item.id)}
+                  className={`p-3.5 rounded-xl border text-left transition-colors ${
+                    noiseMode === item.id
+                      ? 'bg-[#5B61F6]/15 border-[#5B61F6] text-white'
+                      : 'bg-[#13141A] border-white/[0.06] text-[#D1D5DB] hover:border-white/20'
+                  }`}
+                >
+                  <div className="text-[13.5px] font-semibold">{item.title}</div>
+                  <div className="text-[12px] text-[#8E92A4] mt-0.5">{item.desc}</div>
+                </button>
+              ))}
+            </div>
+
+            {inRoom && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => onChangeNav('chat')}
+                  className="px-4 py-2 rounded-xl bg-[#5B61F6] text-white text-[13px] font-semibold"
+                >
+                  Quay lại phòng chat
+                </button>
+              </div>
+            )}
           </div>
         </div>
-      ) : (
-        /* Active 2x2 Voice Participant Grid */
-        <div className="flex-1 flex flex-col items-center justify-center py-4 min-h-0 overflow-y-auto gap-4">
+      ) : activeNav === 'members' ? (
+        /* Large 2x2 Voice Grid + Volume Sliders */
+        <div className="flex-1 overflow-y-auto p-6 flex flex-col items-center justify-center gap-6">
           <div
             className={`grid gap-4 w-full max-w-3xl ${
-              allParticipants.length === 1
-                ? 'grid-cols-1 max-w-sm'
-                : 'grid-cols-2'
+              allParticipants.length === 1 ? 'grid-cols-1 max-w-sm' : 'grid-cols-1 sm:grid-cols-2'
             }`}
           >
             {allParticipants.map((person) => {
               const speaking = !!person.isSpeaking && !person.isMuted;
-              const isMenuOpen = volumeMenuPeerId === person.id;
-
               return (
                 <div
                   key={person.id}
-                  className={`bg-[#222731] rounded-xl p-5 flex flex-col items-center justify-between relative min-h-[210px] border transition-colors ${
-                    speaking ? 'border-[#34D399]' : 'border-[#2D3340]'
+                  className={`bg-[#1B1C24] rounded-2xl p-5 border flex flex-col justify-between gap-4 transition-colors ${
+                    speaking ? 'border-[#34D399]' : 'border-white/[0.07]'
                   }`}
                 >
-                  {/* Top Card Row */}
-                  <div className="w-full flex items-center justify-between">
-                    <div>
-                      {!person.isLocal && person.pingMs != null ? (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-mono text-[#34D399] bg-[#1A1E26] border border-[#2D3340] px-2 py-0.5 rounded">
-                          <Wifi className="w-3 h-3" /> {person.pingMs}ms
-                        </span>
-                      ) : person.isLocal && isHost ? (
-                        <span className="inline-flex items-center gap-1 text-[10px] text-[#F59E0B] bg-[#1A1E26] border border-[#2D3340] px-2 py-0.5 rounded">
-                          <Crown className="w-3 h-3" /> {t('app.roomHost')}
-                        </span>
-                      ) : null}
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="relative shrink-0">
+                        <img
+                          src={person.avatar}
+                          alt={person.name}
+                          className={`w-14 h-14 rounded-full object-cover ${
+                            speaking ? 'ring-2 ring-[#34D399]' : ''
+                          }`}
+                        />
+                        {person.isMuted && (
+                          <span className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-[#EF4444] border-2 border-[#1B1C24] flex items-center justify-center text-white">
+                            <MicOff className="w-3.5 h-3.5" />
+                          </span>
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[15px] font-bold text-white truncate">
+                            {person.name}
+                          </span>
+                          {person.isHost && <Crown className="w-4 h-4 text-[#F59E0B] shrink-0" />}
+                        </div>
+                        <div
+                          className={`text-[13px] ${
+                            person.isMuted
+                              ? 'text-[#EF4444]'
+                              : speaking
+                              ? 'text-[#34D399] font-medium'
+                              : 'text-[#8E92A4]'
+                          }`}
+                        >
+                          {person.isMuted
+                            ? 'Đã tắt mic'
+                            : speaking
+                            ? 'Đang nói...'
+                            : person.isLocal
+                            ? 'Bạn'
+                            : 'Đang nghe'}
+                        </div>
+                      </div>
                     </div>
 
-                    <div className="relative">
+                    {!person.isLocal && person.pingMs != null && (
+                      <span className="text-[12px] font-medium text-[#34D399] bg-[#13141A] px-2.5 py-1 rounded-lg flex items-center gap-1">
+                        <Wifi className="w-3.5 h-3.5" /> {person.pingMs} ms
+                      </span>
+                    )}
+                  </div>
+
+                  {!person.isLocal && (
+                    <div className="flex items-center gap-3 pt-2 border-t border-white/[0.06]">
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (person.isLocal) {
-                            onOpenProfileModal();
-                          } else {
-                            setVolumeMenuPeerId(isMenuOpen ? null : person.id);
-                          }
-                        }}
-                        className="p-1 rounded-lg text-[#8B93A4] hover:text-white hover:bg-[#2D3340] transition-colors"
-                      >
-                        <MoreHorizontal className="w-4 h-4" />
-                      </button>
-
-                      {!person.isLocal && isMenuOpen && (
-                        <div
-                          onClick={(e) => e.stopPropagation()}
-                          className="absolute right-0 top-7 z-30 bg-[#222731] border border-[#3D4556] rounded-xl p-3 shadow-xl w-52 space-y-2.5 animate-fade-in"
-                        >
-                          <div className="flex items-center justify-between text-[11px]">
-                            <span className="font-semibold text-white">{t('left.userVolume')}</span>
-                            <span className="font-mono text-[#5B8DEF]">
-                              {person.isLocallyMuted ? t('left.muted') : `${person.volume ?? 100}%`}
-                            </span>
-                          </div>
-                          <input
-                            type="range"
-                            min={0}
-                            max={200}
-                            step={5}
-                            value={person.isLocallyMuted ? 0 : person.volume ?? 100}
-                            onChange={(e) => onSetPeerVolume(person.id, Number(e.target.value))}
-                            className="w-full accent-[#5B8DEF] cursor-pointer h-1.5"
-                          />
-                          <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-[#2D3340]">
-                            <button
-                              type="button"
-                              onClick={() => onSetPeerVolume(person.id, 100)}
-                              className="px-2 py-1 rounded bg-[#1A1E26] text-[10px] text-[#D1D5DB] hover:text-white"
-                            >
-                              100%
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onToggleLocalMutePeer(person.id)}
-                              className={`px-2 py-1 rounded text-[10px] font-medium flex items-center gap-1 ${
-                                person.isLocallyMuted
-                                  ? 'bg-[#EF4444]/20 text-[#EF4444]'
-                                  : 'bg-[#1A1E26] text-[#D1D5DB] hover:text-[#EF4444]'
-                              }`}
-                            >
-                              {person.isLocallyMuted ? (
-                                <>
-                                  <Volume2 className="w-3 h-3" /> {t('left.unmuteForMe')}
-                                </>
-                              ) : (
-                                <>
-                                  <VolumeX className="w-3 h-3" /> {t('left.muteForMe')}
-                                </>
-                              )}
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Large Centered Avatar */}
-                  <div className="relative my-2">
-                    <img
-                      src={person.avatar}
-                      alt={person.name}
-                      className={`w-20 h-20 rounded-full object-cover transition-colors ${
-                        speaking
-                          ? 'ring-2 ring-[#34D399] ring-offset-2 ring-offset-[#222731]'
-                          : 'ring-1 ring-[#2D3340]'
-                      }`}
-                    />
-                    {person.isMuted && (
-                      <span className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-[#EF4444] border-2 border-[#222731] flex items-center justify-center text-white">
-                        <MicOff className="w-3.5 h-3.5" />
-                      </span>
-                    )}
-                    {person.isDeafened && (
-                      <span className="absolute -bottom-0.5 -left-0.5 w-6 h-6 rounded-full bg-[#F59E0B] border-2 border-[#222731] flex items-center justify-center text-[#12151B]">
-                        <HeadphoneOff className="w-3.5 h-3.5" />
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Name & State */}
-                  <div className="text-center space-y-0.5">
-                    <div className="text-sm font-semibold text-white truncate max-w-[180px]">
-                      {person.name}
-                    </div>
-                    <div
-                      className={`text-xs font-medium ${
-                        person.isMuted
-                          ? 'text-[#EF4444]'
-                          : speaking
-                          ? 'text-[#34D399]'
-                          : 'text-[#8B93A4]'
-                      }`}
-                    >
-                      {person.isMuted
-                        ? t('left.muted')
-                        : speaking
-                        ? 'Speaking'
-                        : t('left.listening')}
-                    </div>
-                  </div>
-
-                  {/* Bottom Waveform Bars */}
-                  <div className="h-5 flex items-end justify-center gap-1 mt-3">
-                    {WAVEFORM_HEIGHTS.map((baseHeight, idx) => (
-                      <span
-                        key={idx}
-                        className={`w-1 rounded-full transition-all duration-150 ${
-                          speaking ? 'bg-[#34D399] animate-pulse' : 'bg-[#2D3340]'
+                        onClick={() => onToggleLocalMutePeer(person.id)}
+                        className={`p-1.5 rounded-lg transition-colors ${
+                          person.isLocallyMuted
+                            ? 'text-[#EF4444] bg-[#EF4444]/15'
+                            : 'text-[#8E92A4] hover:text-white'
                         }`}
-                        style={{
-                          height: speaking ? `${baseHeight}%` : '22%',
-                          animationDelay: speaking ? `${idx * 65}ms` : '0ms',
-                        }}
+                      >
+                        {person.isLocallyMuted ? (
+                          <VolumeX className="w-4 h-4" />
+                        ) : (
+                          <Volume2 className="w-4 h-4" />
+                        )}
+                      </button>
+                      <input
+                        type="range"
+                        min={0}
+                        max={200}
+                        step={5}
+                        value={person.isLocallyMuted ? 0 : person.volume ?? 100}
+                        onChange={(e) => onSetPeerVolume(person.id, Number(e.target.value))}
+                        className="flex-1 h-1.5 bg-[#262835] rounded-lg cursor-pointer accent-[#5B61F6]"
                       />
-                    ))}
-                  </div>
+                      <span className="text-[12.5px] text-[#D1D5DB] w-11 text-right font-medium">
+                        {person.isLocallyMuted ? '0%' : `${person.volume ?? 100}%`}
+                      </span>
+                    </div>
+                  )}
                 </div>
               );
             })}
           </div>
-
-          {participants.length === 0 && (
-            <div className="bg-[#222731] border border-[#2D3340] rounded-xl px-4 py-2.5 text-center max-w-md">
-              <p className="text-xs text-[#D1D5DB]">
-                {t('stage.waitingTitle', { code: activeRoomCode })} — {t('stage.waitingDesc')}
-              </p>
-            </div>
-          )}
         </div>
-      )}
+      ) : (
+        /* DEFAULT IN-ROOM VIEW: Compact Voice Strip + Clean Image-2 Style Chat Feed */
+        <>
+          {/* Compact Voice Participants Strip */}
+          <div className="px-6 py-3 border-b border-white/[0.06] bg-[#16171E]/60 flex items-center gap-2.5 overflow-x-auto shrink-0">
+            {allParticipants.map((person) => {
+              const speaking = !!person.isSpeaking && !person.isMuted;
+              const menuOpen = volumePeerId === person.id;
 
-      {/* Bottom Floating Control Dock */}
-      <div className="flex justify-center shrink-0 pt-2">
-        <div className="bg-[#222731] border border-[#2D3340] rounded-xl px-5 py-3 flex items-center gap-6">
-          {/* 1. Mute/Unmute Toggle Switch */}
-          <div className="flex flex-col items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onToggleMute}
-              className={`w-14 h-9 rounded-lg p-1 flex items-center transition-colors border ${
-                !isMuted
-                  ? 'bg-[#5B8DEF] border-[#5B8DEF] justify-end'
-                  : 'bg-[#1A1E26] border-[#EF4444]/60 justify-start'
-              }`}
-              title={isMuted ? t('dock.micOn') : t('dock.micOff')}
-            >
-              <span
-                className={`w-7 h-7 rounded-md flex items-center justify-center ${
-                  !isMuted ? 'bg-white text-[#5B8DEF]' : 'bg-[#EF4444] text-white'
-                }`}
-              >
-                {!isMuted ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
-              </span>
-            </button>
-            <span className="text-[10px] text-[#9CA3AF]">
-              {!isMuted ? 'Mute/Unmute' : 'Muted'}
-            </span>
-          </div>
+              return (
+                <div key={person.id} className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (!person.isLocal) {
+                        setVolumePeerId(menuOpen ? null : person.id);
+                      }
+                    }}
+                    className={`flex items-center gap-2.5 px-3 py-1.5 rounded-xl border text-left transition-colors ${
+                      speaking
+                        ? 'bg-[#34D399]/10 border-[#34D399]/60'
+                        : 'bg-[#1E1F29] border-white/[0.07] hover:border-white/20'
+                    }`}
+                  >
+                    <div className="relative shrink-0">
+                      <img
+                        src={person.avatar}
+                        alt={person.name}
+                        className={`w-7 h-7 rounded-full object-cover ${
+                          speaking ? 'ring-2 ring-[#34D399]' : ''
+                        }`}
+                      />
+                      {person.isMuted && (
+                        <MicOff className="w-3 h-3 text-[#EF4444] absolute -bottom-0.5 -right-0.5 bg-[#1E1F29] rounded-full p-0.5" />
+                      )}
+                    </div>
+                    <span className="text-[13px] font-semibold text-white max-w-[110px] truncate">
+                      {person.name}
+                    </span>
+                    {!person.isLocal && (
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-[#8E92A4]" />
+                    )}
+                  </button>
 
-          {/* 2. Deafen */}
-          <div className="flex flex-col items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onToggleDeafen}
-              className={`w-10 h-9 rounded-lg border flex items-center justify-center transition-colors ${
-                isDeafened
-                  ? 'bg-[#EF4444]/15 border-[#EF4444]/60 text-[#EF4444]'
-                  : 'bg-[#1A1E26] border-[#2D3340] text-[#D1D5DB] hover:text-white'
-              }`}
-              title={isDeafened ? t('dock.deafenOn') : t('dock.deafenOff')}
-            >
-              {isDeafened ? <HeadphoneOff className="w-4 h-4" /> : <Headphones className="w-4 h-4" />}
-            </button>
-            <span className="text-[10px] text-[#9CA3AF]">
-              {isDeafened ? 'Deafened' : 'Deafen'}
-            </span>
-          </div>
+                  {!person.isLocal && menuOpen && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="absolute left-0 top-12 z-30 w-56 bg-[#1E1F29] border border-white/[0.12] rounded-2xl p-3.5 shadow-xl space-y-2.5 animate-fade-in"
+                    >
+                      <div className="flex items-center justify-between text-[13px]">
+                        <span className="font-semibold text-white">Âm lượng {person.name}</span>
+                        <span className="font-semibold text-[#5EEAD4]">
+                          {person.isLocallyMuted ? '0%' : `${person.volume ?? 100}%`}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={200}
+                        step={5}
+                        value={person.isLocallyMuted ? 0 : person.volume ?? 100}
+                        onChange={(e) => onSetPeerVolume(person.id, Number(e.target.value))}
+                        className="w-full h-1.5 bg-[#2A2C3B] rounded-lg cursor-pointer accent-[#5B61F6]"
+                      />
+                      <div className="flex items-center justify-between pt-1">
+                        <button
+                          type="button"
+                          onClick={() => onSetPeerVolume(person.id, 100)}
+                          className="px-2.5 py-1 rounded-lg bg-[#262835] text-[12px] text-[#D1D5DB] hover:text-white"
+                        >
+                          Mặc định 100%
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onToggleLocalMutePeer(person.id)}
+                          className={`px-2.5 py-1 rounded-lg text-[12px] font-medium ${
+                            person.isLocallyMuted
+                              ? 'bg-[#EF4444]/20 text-[#EF4444]'
+                              : 'bg-[#262835] text-[#D1D5DB] hover:text-[#EF4444]'
+                          }`}
+                        >
+                          {person.isLocallyMuted ? 'Mở tiếng' : 'Tắt tiếng'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
 
-          {/* 3. AI Noise Suppression Toggle */}
-          <div className="flex flex-col items-center gap-1.5">
             <button
               type="button"
               onClick={cycleNoiseMode}
-              className={`w-10 h-9 rounded-lg border flex items-center justify-center transition-colors ${
-                noiseMode !== 'off'
-                  ? 'bg-[#5B8DEF] border-[#5B8DEF] text-white'
-                  : 'bg-[#1A1E26] border-[#2D3340] text-[#D1D5DB] hover:text-white'
-              }`}
-              title={noiseLabel}
+              className="ml-auto px-3 py-1.5 rounded-xl bg-[#1E1F29] border border-white/[0.07] text-[12.5px] font-medium text-[#8E92A4] hover:text-white flex items-center gap-1.5 shrink-0"
             >
-              <ShieldCheck className="w-4 h-4" />
+              <ShieldCheck className="w-3.5 h-3.5 text-[#34D399]" />
+              <span>{noiseLabel}</span>
             </button>
-            <span className="text-[10px] text-[#9CA3AF]">
-              {noiseMode === 'off' ? 'Denoise Off' : noiseMode.toUpperCase()}
-            </span>
           </div>
 
-          {/* 4. VAD / Push-to-Talk Mode Switch */}
-          <div className="flex flex-col items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => onChangeVoiceInputMode(voiceInputMode === 'vad' ? 'ptt' : 'vad')}
-              className={`w-10 h-9 rounded-lg border flex items-center justify-center transition-colors ${
-                voiceInputMode === 'ptt'
-                  ? isPttPressed
-                    ? 'bg-[#34D399] border-[#34D399] text-[#12151B]'
-                    : 'bg-[#5B8DEF] border-[#5B8DEF] text-white'
-                  : 'bg-[#1A1E26] border-[#2D3340] text-[#D1D5DB] hover:text-white'
-              }`}
-              title={
-                voiceInputMode === 'ptt'
-                  ? t('dock.pttHold', { key: pttKeyLabel })
-                  : t('settings.vadTitle')
-              }
-            >
-              <Keyboard className="w-4 h-4" />
-            </button>
-            <span className="text-[10px] text-[#9CA3AF]">
-              {voiceInputMode === 'ptt' ? `PTT [${pttKeyLabel}]` : 'Auto Mic'}
-            </span>
+          {/* Main Chat Feed */}
+          <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+            <div className="flex justify-center">
+              <span className="px-3.5 py-1 rounded-full bg-[#1E1F29] text-[#8E92A4] text-[12px] font-medium">
+                Phòng #{activeRoomCode} · Kết nối P2P Opus 48kHz
+              </span>
+            </div>
+
+            {messages.length === 0 ? (
+              <div className="py-12 text-center">
+                <p className="text-[14px] text-[#8E92A4]">
+                  {t('chat.empty')}
+                </p>
+              </div>
+            ) : (
+              messages.map((msg) => {
+                if (msg.isSystem) {
+                  return (
+                    <div key={msg.id} className="flex justify-center">
+                      <span className="px-3.5 py-1 rounded-full bg-[#1E1F29] text-[#8E92A4] text-[12px]">
+                        {msg.content} · {msg.timestamp}
+                      </span>
+                    </div>
+                  );
+                }
+
+                const isMe = msg.senderId === currentUser.id;
+                if (isMe) {
+                  return (
+                    <div key={msg.id} className="flex flex-col items-end space-y-1.5">
+                      <div className="flex items-center gap-2 text-[12.5px] text-[#8E92A4]">
+                        <span>{msg.timestamp}</span>
+                        <span>·</span>
+                        <span className="font-semibold text-white">Bạn</span>
+                        <img
+                          src={msg.senderAvatar}
+                          alt={msg.senderName}
+                          className="w-6 h-6 rounded-full object-cover"
+                        />
+                      </div>
+
+                      {msg.imageUrl && (
+                        <div className="relative group max-w-sm rounded-2xl overflow-hidden border border-white/[0.08] bg-[#1E1F29]">
+                          <img
+                            src={msg.imageUrl}
+                            alt="Attachment"
+                            onClick={() => setLightboxImage(msg.imageUrl!)}
+                            className="max-h-60 object-cover cursor-pointer"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setLightboxImage(msg.imageUrl!)}
+                            className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-lg bg-[#13141A]/85 text-white text-[12px] font-medium flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity"
+                          >
+                            <ZoomIn className="w-3.5 h-3.5" /> Xem ảnh
+                          </button>
+                        </div>
+                      )}
+
+                      {msg.content && (
+                        <div className="max-w-lg bg-[#5EEAD4] text-[#0F172A] rounded-2xl rounded-tr-sm px-4 py-2.5 text-[14px] font-medium leading-relaxed break-words whitespace-pre-wrap select-text">
+                          {msg.content}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                return (
+                  <div key={msg.id} className="flex flex-col items-start space-y-1.5">
+                    <div className="flex items-center gap-2 text-[12.5px] text-[#8E92A4]">
+                      <img
+                        src={msg.senderAvatar}
+                        alt={msg.senderName}
+                        className="w-6 h-6 rounded-full object-cover"
+                      />
+                      <span className="font-semibold text-white">{msg.senderName}</span>
+                      <span>·</span>
+                      <span>{msg.timestamp}</span>
+                    </div>
+
+                    {msg.imageUrl && (
+                      <div className="relative group max-w-sm rounded-2xl overflow-hidden border border-white/[0.08] bg-[#1E1F29] ml-8">
+                        <img
+                          src={msg.imageUrl}
+                          alt="Attachment"
+                          onClick={() => setLightboxImage(msg.imageUrl!)}
+                          className="max-h-60 object-cover cursor-pointer"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setLightboxImage(msg.imageUrl!)}
+                          className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-lg bg-[#13141A]/85 text-white text-[12px] font-medium flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity"
+                        >
+                          <ZoomIn className="w-3.5 h-3.5" /> Xem ảnh
+                        </button>
+                      </div>
+                    )}
+
+                    {msg.content && (
+                      <div className="ml-8 max-w-lg bg-[#1F212B] text-[#F3F4F6] border border-white/[0.06] rounded-2xl rounded-tl-sm px-4 py-2.5 text-[14px] leading-relaxed break-words whitespace-pre-wrap select-text">
+                        {msg.content}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+            <div ref={messagesEndRef} />
           </div>
 
-          {/* 5. Leave Room */}
-          <div className="flex flex-col items-center gap-1.5">
+          {/* Bottom Composer */}
+          <form
+            onSubmit={handleSubmitChat}
+            className="px-6 pt-3 pb-4 border-t border-white/[0.06] bg-[#13141A] space-y-2 shrink-0"
+          >
+            {pendingImage && (
+              <div className="relative inline-block rounded-xl overflow-hidden border border-[#5B61F6] bg-[#1E1F29] p-1">
+                <img src={pendingImage} alt="Preview" className="h-16 w-auto rounded-lg object-cover" />
+                <button
+                  type="button"
+                  onClick={() => setPendingImage(null)}
+                  className="absolute top-1.5 right-1.5 p-1 rounded-full bg-[#13141A] text-white hover:bg-[#EF4444]"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2.5 bg-[#1E1F29] border border-white/[0.07] focus-within:border-[#5B61F6] rounded-2xl px-4 py-2 transition-colors">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+              <input
+                type="text"
+                value={inputText}
+                onChange={(e) => setInputText(e.target.value)}
+                onPaste={handlePaste}
+                placeholder="Nhập tin nhắn hoặc dán ảnh (Ctrl+V)..."
+                className="bg-transparent flex-1 text-[14px] text-white placeholder-[#7B7F94] outline-none min-w-0"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="p-2 rounded-xl text-[#8E92A4] hover:text-white hover:bg-white/[0.05] transition-colors"
+                title={t('chat.uploadImage')}
+              >
+                <ImagePlus className="w-5 h-5" />
+              </button>
+              <button
+                type="submit"
+                disabled={!inputText.trim() && !pendingImage}
+                className="w-10 h-10 rounded-xl bg-[#5B61F6] hover:bg-[#4F55E6] text-white flex items-center justify-center disabled:opacity-40 transition-colors shrink-0"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between px-1 text-[12px] text-[#7B7F94]">
+              <div className="flex items-center gap-2">
+                {speakingNames.length > 0 ? (
+                  <span className="flex items-center gap-1.5 text-[#34D399] font-medium">
+                    <span className="w-2 h-2 rounded-full bg-[#34D399] animate-pulse" />
+                    {speakingNames.join(', ')} đang nói...
+                  </span>
+                ) : voiceInputMode === 'ptt' ? (
+                  <span>
+                    {isPttPressed
+                      ? `Đang giữ [${pttKeyLabel}] — Đang truyền giọng`
+                      : `Chế độ Nhấn để nói: giữ phím [${pttKeyLabel}]`}
+                  </span>
+                ) : (
+                  <span>Đang bật tự động thu giọng (VAD)</span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onChangeVoiceInputMode(voiceInputMode === 'vad' ? 'ptt' : 'vad')}
+                className="text-[#8E92A4] hover:text-white transition-colors"
+              >
+                Đổi sang {voiceInputMode === 'vad' ? 'Nhấn để nói' : 'Tự động (VAD)'}
+              </button>
+            </div>
+          </form>
+        </>
+      )}
+
+      {lightboxImage && (
+        <div
+          className="fixed inset-0 bg-black/90 z-50 flex items-center justify-center p-6"
+          onClick={() => setLightboxImage(null)}
+        >
+          <div className="relative max-w-4xl max-h-[90vh]">
             <button
               type="button"
-              onClick={inRoom ? onLeaveRoom : onCreateRoom}
-              disabled={!inRoom && isConnecting}
-              className={`w-12 h-9 rounded-lg flex items-center justify-center transition-colors ${
-                inRoom
-                  ? 'bg-[#EF4444] hover:bg-[#DC2626] text-white'
-                  : 'bg-[#34D399] hover:bg-[#2EC28C] text-[#12151B]'
-              }`}
+              onClick={() => setLightboxImage(null)}
+              className="absolute -top-10 right-0 p-2 rounded-xl bg-[#1E1F29] text-white"
             >
-              {inRoom ? <PhoneOff className="w-4 h-4" /> : <PlusCircle className="w-4 h-4" />}
+              <X className="w-5 h-5" />
             </button>
-            <span className={`text-[10px] font-medium ${inRoom ? 'text-[#EF4444]' : 'text-[#34D399]'}`}>
-              {inRoom ? 'Leave Room' : 'New Room'}
-            </span>
+            <img
+              src={lightboxImage}
+              alt="Preview"
+              className="max-h-[85vh] max-w-full rounded-2xl object-contain border border-white/10"
+              onClick={(e) => e.stopPropagation()}
+            />
           </div>
         </div>
-      </div>
+      )}
     </main>
   );
 };

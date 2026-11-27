@@ -74,14 +74,17 @@ export async function createMicPipeline(
       },
     });
   } catch {
-    // Fallback if exact deviceId was disconnected
-    rawStream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: options.echoCancellation,
-        autoGainControl: options.autoGainControl,
-        noiseSuppression: useWebRtcNs,
-      },
-    });
+    try {
+      rawStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: options.echoCancellation,
+          autoGainControl: options.autoGainControl,
+          noiseSuppression: useWebRtcNs,
+        },
+      });
+    } catch {
+      rawStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    }
   }
 
   const AudioCtx =

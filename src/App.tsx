@@ -2,7 +2,6 @@ import { useState, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { LeftSidebar } from './components/LeftSidebar';
 import { VoiceStage } from './components/VoiceStage';
-import { ChatPanel } from './components/ChatPanel';
 import { SettingsModal } from './components/SettingsModal';
 import { ProfileModal } from './components/ProfileModal';
 import { useVoiceEngine } from './hooks/useVoiceEngine';
@@ -31,9 +30,10 @@ export default function App() {
 
   const [isProfileModalOpen, setIsProfileModalOpen] = useState<boolean>(() => !currentUser.name);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+  const [activeNav, setActiveNav] = useState<'chat' | 'members' | 'audio'>('chat');
   const [messages, setMessages] = useState<Message[]>([]);
 
-  const [realRamUsageMb, setRealRamUsageMb] = useState<number>(34.5);
+  const [realRamUsageMb, setRealRamUsageMb] = useState<number>(24.0);
   const [showRamBadge, setShowRamBadge] = useState<boolean>(() => {
     const saved = localStorage.getItem(SHOW_RAM_STORAGE_KEY);
     return saved !== null ? saved === 'true' : true;
@@ -70,8 +70,10 @@ export default function App() {
   useEffect(() => {
     if (!voice.inRoom) {
       setMessages([]);
+    } else if (activeNav === 'audio') {
+      setActiveNav('chat');
     }
-  }, [voice.inRoom]);
+  }, [voice.inRoom, activeNav]);
 
   const handleSaveProfile = (newProfile: Friend) => {
     setCurrentUser(newProfile);
@@ -94,7 +96,7 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-screen w-screen bg-[#12151B] text-[#E5E7EB] overflow-hidden select-none">
+    <div className="flex h-screen w-screen bg-[#13141A] text-[#F3F4F6] overflow-hidden select-none">
       <LeftSidebar
         currentUser={currentUser}
         inRoom={voice.inRoom}
@@ -111,19 +113,18 @@ export default function App() {
         onRejectJoinRequest={voice.rejectJoinRequest}
         onCreateRoom={voice.createRoom}
         onJoinFriend={voice.joinFriendRoom}
-        onLeaveRoom={voice.leaveOrEndRoom}
         onKickPeer={voice.kickPeer}
         onRemoteMutePeer={voice.remoteMutePeer}
         isMuted={voice.isMuted}
-        isDeafened={voice.isDeafened}
         isSpeaking={voice.isSpeaking}
-        noiseMode={voice.noiseMode}
-        onCycleNoiseMode={cycleNoiseMode}
-        onToggleMute={voice.toggleMute}
-        onToggleDeafen={voice.toggleDeafen}
-        onOpenSettings={() => setIsSettingsOpen(true)}
+        activeNav={activeNav}
+        onChangeNav={setActiveNav}
+        onOpenSettings={() => {
+          voice.startMicCheck();
+          setIsSettingsOpen(true);
+        }}
         onOpenProfileModal={() => setIsProfileModalOpen(true)}
-        showRamBadge={showRamBadge}
+        onStartMicCheck={voice.startMicCheck}
         realRamUsageMb={realRamUsageMb}
       />
 
@@ -133,6 +134,8 @@ export default function App() {
         isConnecting={voice.isConnecting}
         currentUser={currentUser}
         participants={voice.connectedPeers}
+        messages={messages}
+        onSendMessage={handleSendMessage}
         isMuted={voice.isMuted}
         isDeafened={voice.isDeafened}
         isSpeaking={voice.isSpeaking}
@@ -147,27 +150,21 @@ export default function App() {
         pttKeyLabel={voice.pttKeyConfig.label}
         micMonitorEnabled={voice.micMonitorEnabled}
         onToggleMicMonitor={() => voice.setMicMonitorEnabled(!voice.micMonitorEnabled)}
+        onStartMicCheck={voice.startMicCheck}
         onSetPeerVolume={voice.setPeerVolume}
         onToggleLocalMutePeer={voice.toggleLocalMutePeer}
-        onOpenProfileModal={() => setIsProfileModalOpen(true)}
-        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenSettings={() => {
+          voice.startMicCheck();
+          setIsSettingsOpen(true);
+        }}
         onToggleMute={voice.toggleMute}
         onToggleDeafen={voice.toggleDeafen}
         onCreateRoom={voice.createRoom}
-        onJoinFriend={voice.joinFriendRoom}
         onLeaveRoom={voice.leaveOrEndRoom}
         roomNotification={voice.roomNotification}
         onClearNotification={voice.clearRoomNotification}
-      />
-
-      <ChatPanel
-        inRoom={voice.inRoom}
-        currentUser={currentUser}
-        participants={voice.connectedPeers}
-        messages={messages}
-        onSendMessage={handleSendMessage}
-        onSetPeerVolume={voice.setPeerVolume}
-        onToggleLocalMutePeer={voice.toggleLocalMutePeer}
+        activeNav={activeNav}
+        onChangeNav={setActiveNav}
       />
 
       <ProfileModal

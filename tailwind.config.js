@@ -6,19 +6,24 @@ export default {
   ],
   theme: {
     extend: {
+      fontFamily: {
+        sans: ['"Plus Jakarta Sans"', '"Segoe UI"', 'sans-serif'],
+      },
       colors: {
         studio: {
-          bg: "#12151B",
-          sidebar: "#1A1E26",
-          surface: "#222731",
-          elevated: "#29303D",
-          border: "#2D3340",
+          rail: "#16171E",
+          sidebar: "#1B1C24",
+          bg: "#13141A",
+          surface: "#1E1F29",
+          elevated: "#262835",
+          border: "rgba(255, 255, 255, 0.07)",
+          primary: "#5B61F6",
+          primaryHover: "#4C52E2",
+          mint: "#5EEAD4",
           accent: "#34D399",
-          blue: "#5B8DEF",
           danger: "#EF4444",
-          warn: "#F59E0B",
-          text: "#E5E7EB",
-          muted: "#8B93A4",
+          text: "#F3F4F6",
+          muted: "#8E92A4",
         },
       },
       animation: {
