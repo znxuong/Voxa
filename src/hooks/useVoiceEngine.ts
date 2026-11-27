@@ -12,7 +12,10 @@ import {
 } from '../types';
 import { APP_CONFIG, DEFAULT_ICE_SERVERS } from '../config/appConfig';
 import {
+  computeSpeechLevel,
+  createAudioContextSafe,
   createMicPipeline,
+  createSilentAudioStream,
   MicPipelineHandle,
   optimizeOpusSdp,
 } from '../audio/voicePipeline';
@@ -146,7 +149,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
   const [antiClipLimiter, setAntiClipLimiter] = useState(() => readBool(STORAGE_KEYS.antiClip, true));
   const [vadThreshold, setVadThreshold] = useState<number>(() => {
     const raw = Number(localStorage.getItem(STORAGE_KEYS.vadThreshold));
-    return Number.isFinite(raw) && raw >= 0 && raw <= 50 ? raw : 14;
+    return Number.isFinite(raw) && raw >= 0 && raw <= 50 ? raw : 10;
   });
 
   // Per-peer volume & local mute
@@ -174,11 +177,14 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
   const peerRef = useRef<Peer | null>(null);
   const micPipelineRef = useRef<MicPipelineHandle | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
+  const silentFallbackRef = useRef<{ stream: MediaStream; destroy: () => void } | null>(null);
+  const pipelineInitSeqRef = useRef(0);
   const callsRef = useRef<Map<string, MediaConnection>>(new Map());
   const dataConnsRef = useRef<Map<string, DataConnection>>(new Map());
   const playbackSlotsRef = useRef<Map<string, PeerPlaybackSlot>>(new Map());
   const friendVadFramesRef = useRef<Map<string, number>>(new Map());
-  const animationFrameRef = useRef<number | null>(null);
+  const meshFallbackTimeoutsRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const micTickIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const lastSpeechTsRef = useRef<number>(0);
 
   const isMutedRef = useRef(isMuted);
@@ -319,6 +325,32 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
     return () => navigator.mediaDevices?.removeEventListener?.('devicechange', onDeviceChange);
   }, [refreshDevices]);
 
+  const ensureAudioContext = useCallback(() => {
+    if (!audioContextRef.current || audioContextRef.current.state === 'closed') {
+      audioContextRef.current = createAudioContextSafe();
+    }
+    if (audioContextRef.current.state === 'suspended') {
+      audioContextRef.current.resume().catch(() => {});
+    }
+    return audioContextRef.current;
+  }, []);
+
+  const getOutgoingAudioStream = useCallback(() => {
+    const micStream = micPipelineRef.current?.processedStream;
+    if (micStream && micStream.getAudioTracks().some((t) => t.readyState === 'live')) {
+      return micStream;
+    }
+    if (
+      !silentFallbackRef.current ||
+      !silentFallbackRef.current.stream.getAudioTracks().some((t) => t.readyState === 'live')
+    ) {
+      silentFallbackRef.current?.destroy();
+      const ctx = ensureAudioContext();
+      silentFallbackRef.current = createSilentAudioStream(ctx);
+    }
+    return silentFallbackRef.current.stream;
+  }, [ensureAudioContext]);
+
   // Apply volume (0-200%) and output device to a peer playback slot
   const applySlotAudioState = useCallback(
     (peerId: string, slot: PeerPlaybackSlot) => {
@@ -344,9 +376,9 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
       } else {
         // Boost >100% path with DynamicsCompressor limiter to prevent crackling
         slot.rawAudio.muted = true;
-        if (!slot.boostAudio && audioContextRef.current && audioContextRef.current.state !== 'closed') {
+        const ctx = ensureAudioContext();
+        if (!slot.boostAudio && ctx.state !== 'closed') {
           try {
-            const ctx = audioContextRef.current;
             const source = ctx.createMediaStreamSource(slot.rawStream);
             const gain = ctx.createGain();
             const limiter = ctx.createDynamicsCompressor();
@@ -389,7 +421,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
         }
       }
     },
-    []
+    [ensureAudioContext]
   );
 
   // Sync deafen state across all active playback slots
@@ -524,10 +556,12 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
 
   // Initialize / rebuild studio microphone pipeline
   const initLocalAudio = useCallback(async () => {
+    const initSeq = ++pipelineInitSeqRef.current;
+    ensureAudioContext();
     try {
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current);
-        animationFrameRef.current = null;
+      if (micTickIntervalRef.current) {
+        clearInterval(micTickIntervalRef.current);
+        micTickIntervalRef.current = null;
       }
       if (micPipelineRef.current) {
         micPipelineRef.current.destroy();
@@ -544,11 +578,16 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
         monitorEnabled: micMonitorRef.current,
       });
 
+      if (initSeq !== pipelineInitSeqRef.current) {
+        handle.destroy();
+        return null;
+      }
+
       audioContextRef.current = handle.audioContext;
       micPipelineRef.current = handle;
       setActiveNoiseEngine(handle.activeMode);
 
-      // Update tracks on all live WebRTC calls seamlessly
+      // Update tracks on all live WebRTC calls seamlessly (including upgrading silent listen-only streams)
       const newTrack = handle.processedStream.getAudioTracks()[0];
       if (newTrack) {
         callsRef.current.forEach((call) => {
@@ -562,7 +601,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
 
       syncTransmissionTrack();
 
-      // Voice activity + smooth noise gate meter loop
+      // Background-resilient VAD + smooth noise gate loop (~33Hz even when window is minimized/in-game)
       const dataArray = new Uint8Array(handle.analyser.frequencyBinCount);
       let lastLevel = 0;
       let lastSpeaking = false;
@@ -574,10 +613,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
 
         if (!isMutedRef.current) {
           pipe.analyser.getByteFrequencyData(dataArray);
-          let sum = 0;
-          for (let i = 0; i < dataArray.length; i++) sum += dataArray[i];
-          const avg = sum / dataArray.length;
-          const level = Math.min(100, Math.round((avg / 110) * 100));
+          const level = computeSpeechLevel(dataArray);
 
           const now = performance.now();
           if (now - lastLevelUpdate > 75 || Math.abs(level - lastLevel) > 7) {
@@ -607,10 +643,10 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
               if (level >= threshold) {
                 lastSpeechTsRef.current = now;
               }
-              // Keep gate open 320ms after speech ends so trailing syllables never clip
-              const gateOpen = now - lastSpeechTsRef.current < 320;
+              // Keep gate open 380ms after speech ends so trailing syllables never clip
+              const gateOpen = now - lastSpeechTsRef.current < 380;
               pipe.setGateOpen(gateOpen);
-              const speaking = gateOpen && level > Math.max(4, threshold * 0.55);
+              const speaking = gateOpen && level > Math.max(4, threshold * 0.6);
               if (speaking !== lastSpeaking) {
                 setIsSpeaking(speaking);
                 lastSpeaking = speaking;
@@ -628,14 +664,15 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
             lastSpeaking = false;
           }
         }
-
-        animationFrameRef.current = requestAnimationFrame(tickAudio);
       };
+
       tickAudio();
+      micTickIntervalRef.current = setInterval(tickAudio, 30);
 
       refreshDevices();
       return handle.processedStream;
     } catch (err) {
+      if (initSeq !== pipelineInitSeqRef.current) return null;
       const errName = (err as { name?: string })?.name || '';
       console.warn('Microphone access failed:', errName, err);
       if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
@@ -646,6 +683,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
       return null;
     }
   }, [
+    ensureAudioContext,
     selectedInputId,
     noiseMode,
     echoCancellation,
@@ -703,6 +741,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
   // Play incoming peer voice stream cleanly & track speaking state
   const handleIncomingStream = useCallback(
     (peerId: string, remoteStream: MediaStream) => {
+      const ctx = ensureAudioContext();
       let slot = playbackSlotsRef.current.get(peerId);
       if (!slot) {
         const rawAudio = new Audio();
@@ -713,16 +752,20 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
         slot.rawStream = remoteStream;
       }
 
+      const tryPlay = () => {
+        slot?.rawAudio.play().catch(() => {});
+      };
+      slot.rawAudio.onloadedmetadata = tryPlay;
       slot.rawAudio.srcObject = remoteStream;
-      slot.rawAudio.play().catch(() => {});
+      tryPlay();
       applySlotAudioState(peerId, slot);
 
-      if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
+      if (ctx && ctx.state !== 'closed') {
         try {
-          const analyser = audioContextRef.current.createAnalyser();
+          const analyser = ctx.createAnalyser();
           analyser.fftSize = 256;
           analyser.smoothingTimeConstant = 0.4;
-          const source = audioContextRef.current.createMediaStreamSource(remoteStream);
+          const source = ctx.createMediaStreamSource(remoteStream);
           source.connect(analyser);
 
           const dataArr = new Uint8Array(analyser.frequencyBinCount);
@@ -734,9 +777,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
           const pollFriendVad = () => {
             if (!playbackSlotsRef.current.has(peerId)) return;
             analyser.getByteFrequencyData(dataArr);
-            let sum = 0;
-            for (let i = 0; i < dataArr.length; i++) sum += dataArr[i];
-            const speaking = sum / dataArr.length > 14;
+            const speaking = computeSpeechLevel(dataArr) > 10;
             if (speaking !== friendSpeaking) {
               friendSpeaking = speaking;
               setConnectedPeers((prev) =>
@@ -753,7 +794,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
         }
       }
     },
-    [applySlotAudioState]
+    [applySlotAudioState, ensureAudioContext]
   );
 
   const attachCallListeners = useCallback(
@@ -771,6 +812,11 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
       }
       call.on('stream', (remoteStream) => {
         handleIncomingStream(peerId, remoteStream);
+      });
+      call.on('close', () => {
+        if (callsRef.current.get(peerId) === call) {
+          callsRef.current.delete(peerId);
+        }
       });
       call.on('error', (err) => {
         console.warn('Voice call error with peer', peerId, err);
@@ -825,6 +871,10 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
     if (peerHeartbeatIntervalRef.current) { clearInterval(peerHeartbeatIntervalRef.current); peerHeartbeatIntervalRef.current = null; }
     if (statsIntervalRef.current) { clearInterval(statsIntervalRef.current); statsIntervalRef.current = null; }
     if (joinRequestIntervalRef.current) { clearInterval(joinRequestIntervalRef.current); joinRequestIntervalRef.current = null; }
+    meshFallbackTimeoutsRef.current.forEach((id) => clearTimeout(id));
+    meshFallbackTimeoutsRef.current = [];
+    silentFallbackRef.current?.destroy();
+    silentFallbackRef.current = null;
 
     handshakeReceivedRef.current = false;
     joinStageRef.current = 'idle';
@@ -925,18 +975,37 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
           isDeafened?: boolean;
         };
 
+        const initiateMeshPeer = (otherId: string) => {
+          const p = peerRef.current;
+          if (!p || p.destroyed || otherId === p.id) return;
+          if (!dataConnsRef.current.has(otherId)) {
+            const otherConn = p.connect(otherId, { reliable: true });
+            setupDataConnection(otherConn);
+          }
+          if (!callsRef.current.has(otherId)) {
+            const stream = getOutgoingAudioStream();
+            const call = p.call(otherId, stream, {
+              sdpTransform: optimizeOpusSdp,
+            });
+            attachCallListeners(otherId, call);
+          }
+        };
+
         const connectToMeshPeers = (peerIds: string[]) => {
+          const myId = peerRef.current?.id;
+          if (!myId) return;
           peerIds.forEach((otherId) => {
-            if (peerRef.current && !dataConnsRef.current.has(otherId) && otherId !== peerRef.current.id) {
-              const otherConn = peerRef.current.connect(otherId, { reliable: true });
-              setupDataConnection(otherConn);
-              const stream = micPipelineRef.current?.processedStream;
-              if (stream && !callsRef.current.has(otherId)) {
-                const call = peerRef.current.call(otherId, stream, {
-                  sdpTransform: optimizeOpusSdp,
-                });
-                attachCallListeners(otherId, call);
-              }
+            if (!otherId || otherId === myId) return;
+            // Deterministic tie-breaker avoids dual-call glare when 3+ peers connect simultaneously
+            if (myId > otherId) {
+              initiateMeshPeer(otherId);
+            } else {
+              const fallbackTimer = setTimeout(() => {
+                if (joinStageRef.current === 'in_room' || isHostRef.current) {
+                  initiateMeshPeer(otherId);
+                }
+              }, 3000);
+              meshFallbackTimeoutsRef.current.push(fallbackTimer);
             }
           });
         };
@@ -1092,6 +1161,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
     [
       attachCallListeners,
       cleanupPeer,
+      getOutgoingAudioStream,
       leaveOrEndRoom,
       onReceiveMessage,
       pushSystemMessage,
@@ -1104,15 +1174,8 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
   const attachPeerListeners = useCallback(
     (peer: Peer) => {
       peer.on('call', (call) => {
-        const stream = micPipelineRef.current?.processedStream;
-        if (stream) {
-          call.answer(stream, { sdpTransform: optimizeOpusSdp });
-        } else {
-          initLocalAudio().then((s) => {
-            if (s) call.answer(s, { sdpTransform: optimizeOpusSdp });
-            else call.answer();
-          });
-        }
+        const stream = getOutgoingAudioStream();
+        call.answer(stream, { sdpTransform: optimizeOpusSdp });
         attachCallListeners(call.peer, call);
       });
 
@@ -1120,7 +1183,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
         setupDataConnection(conn);
       });
     },
-    [attachCallListeners, initLocalAudio, setupDataConnection]
+    [attachCallListeners, getOutgoingAudioStream, setupDataConnection]
   );
 
   // Periodic WebRTC stats (real ping ms & packet loss) + signaling heartbeat
@@ -1279,14 +1342,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
 
     callHostRef.current = () => {
       approved = true;
-      const stream = micPipelineRef.current?.processedStream;
-      if (stream) {
-        callHost(stream);
-      } else {
-        initLocalAudio().then((s) => {
-          if (s) callHost(s);
-        });
-      }
+      callHost(getOutgoingAudioStream());
     };
 
     const attemptConnect = () => {
@@ -1474,13 +1530,16 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
   // Global unmount cleanup
   useEffect(() => {
     return () => {
-      if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current);
+      if (micTickIntervalRef.current) clearInterval(micTickIntervalRef.current);
       if (peerHeartbeatIntervalRef.current) clearInterval(peerHeartbeatIntervalRef.current);
       if (statsIntervalRef.current) clearInterval(statsIntervalRef.current);
       if (joinTimeoutRef.current) clearTimeout(joinTimeoutRef.current);
       if (guestRetryTimeoutRef.current) clearTimeout(guestRetryTimeoutRef.current);
       if (joinRequestIntervalRef.current) clearInterval(joinRequestIntervalRef.current);
+      meshFallbackTimeoutsRef.current.forEach((id) => clearTimeout(id));
+      meshFallbackTimeoutsRef.current = [];
       friendVadFramesRef.current.forEach((id) => cancelAnimationFrame(id));
+      silentFallbackRef.current?.destroy();
       micPipelineRef.current?.destroy();
       peerRef.current?.destroy();
     };

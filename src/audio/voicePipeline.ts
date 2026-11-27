@@ -48,6 +48,72 @@ export interface MicPipelineHandle {
   destroy: () => void;
 }
 
+export function computeSpeechLevel(frequencyBins: Uint8Array): number {
+  if (!frequencyBins.length) return 0;
+  // Voice fundamental + intelligible formants sit mostly in ~180Hz-4.8kHz (bins 1..26 at 48kHz / fftSize 256)
+  const startBin = 1;
+  const endBin = Math.min(26, frequencyBins.length - 1);
+  let sum = 0;
+  let peak = 0;
+  let count = 0;
+  for (let i = startBin; i <= endBin; i++) {
+    const v = frequencyBins[i];
+    sum += v;
+    if (v > peak) peak = v;
+    count++;
+  }
+  const avg = count > 0 ? sum / count : 0;
+  const metric = avg * 0.65 + peak * 0.35;
+  return Math.min(100, Math.round((metric / 115) * 100));
+}
+
+export function createAudioContextSafe(): AudioContext {
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  try {
+    return new AudioCtx({ sampleRate: 48000, latencyHint: 'interactive' });
+  } catch {
+    return new AudioCtx({ latencyHint: 'interactive' });
+  }
+}
+
+/**
+ * Provides an active muted audio track so listen-only users (without physical mic)
+ * can still complete bidirectional WebRTC audio negotiation and hear others.
+ */
+export function createSilentAudioStream(ctx: AudioContext): {
+  stream: MediaStream;
+  destroy: () => void;
+} {
+  const osc = ctx.createOscillator();
+  const zeroGain = ctx.createGain();
+  zeroGain.gain.value = 0;
+  const dest = ctx.createMediaStreamDestination();
+  osc.connect(zeroGain);
+  zeroGain.connect(dest);
+  try {
+    osc.start();
+  } catch {}
+
+  return {
+    stream: dest.stream,
+    destroy: () => {
+      try {
+        osc.stop();
+        osc.disconnect();
+        zeroGain.disconnect();
+        dest.disconnect();
+      } catch {}
+      dest.stream.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {}
+      });
+    },
+  };
+}
+
 /**
  * Builds a clean, low-latency studio microphone pipeline:
  * Mic -> HighPass (85Hz) -> AI Denoise (GTCRN/RNNoise) -> Anti-Clip Limiter -> Analyser -> Smooth Noise Gate -> WebRTC Stream
@@ -87,14 +153,8 @@ export async function createMicPipeline(
     }
   }
 
-  const AudioCtx =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-
   const audioContext =
-    existingCtx && existingCtx.state !== 'closed'
-      ? existingCtx
-      : new AudioCtx({ sampleRate: 48000, latencyHint: 'interactive' });
+    existingCtx && existingCtx.state !== 'closed' ? existingCtx : createAudioContextSafe();
 
   if (audioContext.state === 'suspended') {
     await audioContext.resume().catch(() => {});
