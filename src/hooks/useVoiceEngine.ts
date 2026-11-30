@@ -10,7 +10,7 @@ import {
   TurnServerConfig,
   VoiceInputMode,
 } from '../types';
-import { APP_CONFIG, DEFAULT_ICE_SERVERS } from '../config/appConfig';
+import { APP_CONFIG, DEFAULT_ICE_SERVERS, getPeerServerOptions } from '../config/appConfig';
 import {
   computeSpeechLevel,
   createAudioContextSafe,
@@ -210,6 +210,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
   const statsIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const joinRequestIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const handshakeReceivedRef = useRef(false);
+  const iceFailedRef = useRef(false);
   const pendingUsersRef = useRef<Map<string, Friend>>(new Map());
   const approvedPeersRef = useRef<Set<string>>(new Set());
   const targetHostRef = useRef('');
@@ -333,7 +334,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
   );
 
   const buildIceConfig = useCallback(() => {
-    const iceServers: RTCIceServer[] = [...DEFAULT_ICE_SERVERS];
+    const iceServers: RTCIceServer[] = [];
     if (turnConfig.enabled && turnConfig.urls.trim()) {
       iceServers.push({
         urls: turnConfig.urls
@@ -344,12 +345,15 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
         credential: turnConfig.credential || undefined,
       });
     }
+    iceServers.push(...DEFAULT_ICE_SERVERS);
     return {
+      ...getPeerServerOptions(),
       debug: 1,
       pingInterval: 4000,
       config: {
         iceServers,
         iceCandidatePoolSize: 10,
+        iceTransportPolicy: 'all' as RTCIceTransportPolicy,
       },
     };
   }, [turnConfig]);
@@ -850,19 +854,69 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
     [applySlotAudioState, ensureAudioContext]
   );
 
+  const attachIceRecovery = useCallback(
+    (peerConnOwner: DataConnection | MediaConnection, onIceFailed?: () => void) => {
+      let disconnectTimer: ReturnType<typeof setTimeout> | null = null;
+      const clearTimer = () => {
+        if (disconnectTimer) {
+          clearTimeout(disconnectTimer);
+          disconnectTimer = null;
+        }
+      };
+
+      const handleIceState = (state: RTCIceConnectionState) => {
+        const pc = (peerConnOwner as unknown as { peerConnection?: RTCPeerConnection }).peerConnection;
+        if (state === 'connected' || state === 'completed') {
+          clearTimer();
+          return;
+        }
+        if (state === 'failed') {
+          clearTimer();
+          onIceFailed?.();
+          try {
+            pc?.restartIce?.();
+          } catch {}
+          return;
+        }
+        if (state === 'disconnected' && !disconnectTimer) {
+          disconnectTimer = setTimeout(() => {
+            disconnectTimer = null;
+            const currentPc = (peerConnOwner as unknown as { peerConnection?: RTCPeerConnection })
+              .peerConnection;
+            if (
+              currentPc &&
+              (currentPc.iceConnectionState === 'disconnected' ||
+                currentPc.iceConnectionState === 'failed')
+            ) {
+              try {
+                currentPc.restartIce?.();
+              } catch {}
+            }
+          }, 2500);
+        }
+      };
+
+      const pc = (peerConnOwner as unknown as { peerConnection?: RTCPeerConnection }).peerConnection;
+      if (pc) {
+        pc.oniceconnectionstatechange = () => handleIceState(pc.iceConnectionState);
+      }
+      const eventEmitter = peerConnOwner as unknown as {
+        on?: (event: string, cb: (arg?: unknown) => void) => void;
+      };
+      eventEmitter.on?.('iceStateChanged', (state) => {
+        if (typeof state === 'string') {
+          handleIceState(state as RTCIceConnectionState);
+        }
+      });
+      eventEmitter.on?.('close', clearTimer);
+    },
+    []
+  );
+
   const attachCallListeners = useCallback(
     (peerId: string, call: MediaConnection) => {
       callsRef.current.set(peerId, call);
-      const pc = (call as unknown as { peerConnection?: RTCPeerConnection }).peerConnection;
-      if (pc) {
-        pc.oniceconnectionstatechange = () => {
-          if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'disconnected') {
-            try {
-              pc.restartIce?.();
-            } catch {}
-          }
-        };
-      }
+      attachIceRecovery(call);
       call.on('stream', (remoteStream) => {
         handleIncomingStream(peerId, remoteStream);
       });
@@ -875,7 +929,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
         console.warn('Voice call error with peer', peerId, err);
       });
     },
-    [handleIncomingStream]
+    [attachIceRecovery, handleIncomingStream]
   );
 
   // Leave, end room, or cancel pending connection immediately
@@ -935,6 +989,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
     silentFallbackRef.current = null;
 
     handshakeReceivedRef.current = false;
+    iceFailedRef.current = false;
     joinStageRef.current = 'idle';
     callHostRef.current = null;
     approvedPeersRef.current.clear();
@@ -1008,18 +1063,11 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
         } catch {}
       };
 
-      try {
-        const pc = (conn as unknown as { peerConnection?: RTCPeerConnection }).peerConnection;
-        if (pc) {
-          pc.oniceconnectionstatechange = () => {
-            if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'disconnected') {
-              try {
-                pc.restartIce?.();
-              } catch {}
-            }
-          };
+      attachIceRecovery(conn, () => {
+        if (conn.peer === targetHostRef.current && joinStageRef.current !== 'in_room') {
+          iceFailedRef.current = true;
         }
-      } catch {}
+      });
 
       if (conn.open) sendHandshake();
       else conn.on('open', sendHandshake);
@@ -1220,10 +1268,13 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
       });
 
       conn.on('close', () => {
+        // Ignore close events from stale/replaced connections (e.g. during guest retry attempts)
+        if (dataConnsRef.current.get(conn.peer) !== conn) return;
         approvedPeersRef.current.delete(conn.peer);
         cleanupPeer(conn.peer, true);
         if (
           !isHostRef.current &&
+          joinStageRef.current === 'in_room' &&
           activeRoomCodeRef.current &&
           conn.peer === `${APP_CONFIG.roomPrefix}${activeRoomCodeRef.current}`
         ) {
@@ -1238,6 +1289,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
     },
     [
       attachCallListeners,
+      attachIceRecovery,
       cleanupPeer,
       getOutgoingAudioStream,
       leaveOrEndRoom,
@@ -1344,7 +1396,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
         setRoomNotification('Không kết nối được máy chủ tín hiệu. Vui lòng thử lại.');
         leaveOrEndRoom();
       }
-    }, 15000);
+    }, 20000);
 
     const code = generateRoomCode();
     const hostPeerId = `${APP_CONFIG.roomPrefix}${code}`;
@@ -1407,6 +1459,7 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
     setActiveRoomName(cleanKnownName);
     activeRoomNameRef.current = cleanKnownName;
     handshakeReceivedRef.current = false;
+    iceFailedRef.current = false;
     await initLocalAudio();
     if (attemptSeq !== connectionAttemptSeqRef.current) return false;
 
@@ -1422,10 +1475,14 @@ export function useVoiceEngine({ currentUser, onReceiveMessage }: UseVoiceEngine
     if (joinTimeoutRef.current) clearTimeout(joinTimeoutRef.current);
     joinTimeoutRef.current = setTimeout(() => {
       if (attemptSeq === connectionAttemptSeqRef.current && !handshakeReceivedRef.current && !approved) {
-        setRoomNotification(t('app.roomNotFound', { code: cleanCode }));
+        setRoomNotification(
+          iceFailedRef.current
+            ? t('app.natBlocked', { code: cleanCode })
+            : t('app.roomNotFound', { code: cleanCode })
+        );
         leaveOrEndRoom();
       }
-    }, 12000);
+    }, 22000);
 
     const peer = new Peer(generateGuestId(), buildIceConfig());
     peerRef.current = peer;

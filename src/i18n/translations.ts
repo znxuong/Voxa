@@ -12,6 +12,7 @@ export const translations: Record<LanguageCode, Record<string, string>> = {
     'app.statusWaitingApproval': 'Đang chờ chủ phòng duyệt vào...',
     'app.statusConnected': 'Đã kết nối phòng #{code}',
     'app.roomNotFound': 'Không tìm thấy phòng #{code} hoặc chủ phòng chưa mở phòng.',
+    'app.natBlocked': 'Không thể xuyên NAT/Tường lửa tới phòng #{code}. Hãy thử lại hoặc kiểm tra Firewall.',
     'app.roomClosedHost': 'Chủ phòng đã đóng phòng thoại.',
     'app.hostDisconnected': 'Chủ phòng đã rời đi hoặc mất kết nối.',
     'app.kicked': 'Bạn đã bị mời khỏi phòng.',
@@ -144,7 +145,7 @@ export const translations: Record<LanguageCode, Record<string, string>> = {
     'settings.soundSilent': 'Im lặng (Đã ngắt ồn)',
 
     'settings.networkTitle': 'Độ ổn định kết nối P2P & TURN',
-    'settings.networkDesc': 'App tự dùng STUN đa cổng (Google, Cloudflare, Nextcloud 443) và tự nối lại khi mạng chập chờn.',
+    'settings.networkDesc': 'App tích hợp sẵn STUN đa cổng & TURN Relay toàn cầu (hỗ trợ cổng 443 TLS) để xuyên NAT/4G, đồng thời cho phép tự thay bằng TURN riêng nếu muốn.',
     'settings.turnToggle': 'Dùng máy chủ trung gian TURN tùy chỉnh',
     'settings.turnToggleDesc': 'Chỉ cần bật nếu hai máy ở mạng 4G/công ty chặn kết nối P2P trực tiếp.',
     'settings.turnUrl': 'TURN Server URL (ví dụ: turn:relay.example.com:3478)',
@@ -170,6 +171,7 @@ export const translations: Record<LanguageCode, Record<string, string>> = {
     'app.statusWaitingApproval': 'Waiting for host approval...',
     'app.statusConnected': 'Connected to #{code}',
     'app.roomNotFound': 'Room #{code} was not found or the host is offline.',
+    'app.natBlocked': 'Could not traverse NAT/Firewall to room #{code}. Please retry or check your Firewall.',
     'app.roomClosedHost': 'The host closed this voice room.',
     'app.hostDisconnected': 'The host left or lost connection.',
     'app.kicked': 'You were removed from the room by the host.',
@@ -302,7 +304,7 @@ export const translations: Record<LanguageCode, Record<string, string>> = {
     'settings.soundSilent': 'Silent (Gated)',
 
     'settings.networkTitle': 'P2P Connection & TURN Relay',
-    'settings.networkDesc': 'Uses multi-port STUN servers (including port 443) and automatic ICE/signaling recovery.',
+    'settings.networkDesc': 'Includes multi-port STUN and built-in global TURN Relay (including TLS port 443) for NAT/4G traversal, with optional custom TURN override.',
     'settings.turnToggle': 'Use Custom TURN Relay Server',
     'settings.turnToggleDesc': 'Enable only if strict 4G/corporate NAT blocks direct P2P.',
     'settings.turnUrl': 'TURN Server URL (e.g. turn:relay.example.com:3478)',
